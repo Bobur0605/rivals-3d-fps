@@ -451,7 +451,7 @@ export function buildArena(): ArenaData {
 
   const beamTex = createLightBeamTexture();
   for (const [px, pz] of padPositions) {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.85, 0.24, 24), padBaseMat);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.85, 0.24, 36), padBaseMat);
     base.position.set(px, 0.12, pz);
     base.receiveShadow = true;
     group.add(base);
@@ -462,7 +462,7 @@ export function buildArena(): ArenaData {
       emissiveIntensity: 1.45,
       roughness: 0.15,
     });
-    const coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.08, 24), coreMat);
+    const coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.08, 36), coreMat);
     coreMesh.position.set(px, 0.26, pz);
     group.add(coreMesh);
 
@@ -475,7 +475,7 @@ export function buildArena(): ArenaData {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 4.2, 20, 1, true), beamMat);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 4.2, 32, 1, true), beamMat);
     beam.position.set(px, 2.38, pz);
     group.add(beam);
 
@@ -485,7 +485,7 @@ export function buildArena(): ArenaData {
       opacity: 0.8,
       side: THREE.DoubleSide,
     });
-    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.38, 28), ringMat);
+    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.38, 40), ringMat);
     ringMesh.rotation.x = -Math.PI / 2;
     ringMesh.position.set(px, 0.35, pz);
     group.add(ringMesh);

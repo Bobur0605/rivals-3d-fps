@@ -13,13 +13,15 @@ import {
 } from './textures';
 import type { ArenaData, BoxCollider, JumpPad, MapId, RadarRect, RampSurface } from './types';
 
-export const MAP_ORDER: MapId[] = ['arena', 'docks', 'crossroads', 'big_arena'];
+export const MAP_ORDER: MapId[] = ['arena', 'docks', 'crossroads', 'big_arena', 'sky_citadel', 'neon_bazaar'];
 
 export const MAP_NAMES: Record<MapId, string> = {
   arena: 'ARENA',
   docks: 'DOCKS',
   crossroads: 'CROSSROADS',
   big_arena: 'BIG ARENA',
+  sky_citadel: 'SKY CITADEL',
+  neon_bazaar: 'NEON BAZAAR',
 };
 
 export function isValidMapId(id: unknown): id is MapId {
@@ -44,7 +46,7 @@ interface BuilderHelpers {
   addRamp: (ramp: RampSurface, mat?: THREE.Material) => void;
   addTrim: (cx: number, y: number, cz: number, w: number, h: number, d: number, color: number) => void;
   addJumpPad: (x: number, z: number, boostY?: number, y?: number, color?: number) => void;
-  makeUpdate: () => (dt: number, elapsed: number) => void;
+  makeUpdate: (extra?: (dt: number, elapsed: number) => void) => (dt: number, elapsed: number) => void;
 }
 
 function createHelpers(): BuilderHelpers {
@@ -116,7 +118,7 @@ function createHelpers(): BuilderHelpers {
 
   const beamTex = createLightBeamTexture();
   const addJumpPad = (x: number, z: number, boostY = 17.2, y = 0, color = 0x22d3ee) => {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.85, 0.24, 24), padBaseMat);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.85, 0.24, 36), padBaseMat);
     base.position.set(x, y + 0.12, z);
     base.receiveShadow = true;
     group.add(base);
@@ -127,7 +129,7 @@ function createHelpers(): BuilderHelpers {
       emissiveIntensity: 1.45,
       roughness: 0.15,
     });
-    const coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.08, 24), coreMat);
+    const coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.08, 36), coreMat);
     coreMesh.position.set(x, y + 0.26, z);
     group.add(coreMesh);
 
@@ -140,7 +142,7 @@ function createHelpers(): BuilderHelpers {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 4.2, 20, 1, true), beamMat);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 4.2, 32, 1, true), beamMat);
     beam.position.set(x, y + 2.38, z);
     group.add(beam);
 
@@ -150,7 +152,7 @@ function createHelpers(): BuilderHelpers {
       opacity: 0.8,
       side: THREE.DoubleSide,
     });
-    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.38, 28), ringMat);
+    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.38, 40), ringMat);
     ringMesh.rotation.x = -Math.PI / 2;
     ringMesh.position.set(x, y + 0.35, z);
     group.add(ringMesh);
@@ -167,7 +169,7 @@ function createHelpers(): BuilderHelpers {
     });
   };
 
-  const makeUpdate = () => (dt: number, elapsed: number) => {
+  const makeUpdate = (extra?: (dt: number, elapsed: number) => void) => (dt: number, elapsed: number) => {
     for (let i = 0; i < jumpPads.length; i++) {
       const pad = jumpPads[i];
       if (pad.cooldown > 0) pad.cooldown -= dt;
@@ -177,6 +179,7 @@ function createHelpers(): BuilderHelpers {
       pad.ringMesh.scale.set(scale, scale, 1);
       (pad.ringMesh.material as THREE.MeshBasicMaterial).opacity = (1 - phase) * 0.75;
     }
+    extra?.(dt, elapsed);
   };
 
   return { group, colliders, ramps, jumpPads, addBox, addRamp, addTrim, addJumpPad, makeUpdate };
@@ -653,6 +656,483 @@ function buildBigArena(): ArenaData {
   };
 }
 
+/**
+ * SKY CITADEL — Floating sunlit marble temple high above a golden sea of clouds
+ */
+function buildSkyCitadel(): ArenaData {
+  const halfW = 30;
+  const halfL = 36;
+  const h = createHelpers();
+  const radarFeatures: RadarRect[] = [];
+
+  const floorBump = createBumpTexture('grid', 12, 14);
+  const panelBump = createBumpTexture('panel', 1, 1);
+
+  const marbleFloor = new THREE.MeshStandardMaterial({
+    map: createFloorTexture('#f8fafc', 'rgba(245,158,11,0.34)', 'rgba(14,165,233,0.16)', 12, 14),
+    bumpMap: floorBump,
+    bumpScale: 0.025,
+    roughness: 0.32,
+    metalness: 0.16,
+  });
+  const marbleBlock = new THREE.MeshStandardMaterial({
+    map: createBlockTexture('#f1f5f9', '#cbd5e1', '#f59e0b'),
+    bumpMap: panelBump,
+    bumpScale: 0.04,
+    roughness: 0.36,
+    metalness: 0.18,
+  });
+  const azureStone = new THREE.MeshStandardMaterial({
+    map: createBlockTexture('#0284c7', '#0369a1', '#fbbf24'),
+    bumpMap: panelBump,
+    bumpScale: 0.04,
+    roughness: 0.38,
+    metalness: 0.26,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.22,
+    roughness: 0.22,
+    metalness: 0.88,
+  });
+  const skyGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xbae6fd,
+    transparent: true,
+    opacity: 0.28,
+    roughness: 0.1,
+    metalness: 0.35,
+  });
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xffedd5,
+    emissiveIntensity: 0.2,
+    roughness: 0.92,
+    metalness: 0,
+  });
+
+  // Main floating island deck + sculpted underside spire
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 2, 2.2, halfL * 2 + 2), marbleFloor);
+  deck.position.set(0, -1.1, 0);
+  deck.receiveShadow = true;
+  h.group.add(deck);
+
+  const underRock = new THREE.Mesh(
+    new THREE.ConeGeometry(halfW * 1.15, 28, 10),
+    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85, metalness: 0.05 })
+  );
+  underRock.rotation.x = Math.PI;
+  underRock.position.set(0, -16.2, 0);
+  h.group.add(underRock);
+
+  // Perimeter translucent crystal barriers with golden marble pillars (open sky panorama!)
+  const wT = 1.4;
+  const wH = 5.4;
+  h.addBox(0, 0, -halfL - wT / 2, halfW * 2 + wT * 2, wH, wT, skyGlassMat, false);
+  h.addBox(0, 0, halfL + wT / 2, halfW * 2 + wT * 2, wH, wT, skyGlassMat, false);
+  h.addBox(-halfW - wT / 2, 0, 0, wT, wH, halfL * 2, skyGlassMat, false);
+  h.addBox(halfW + wT / 2, 0, 0, wT, wH, halfL * 2, skyGlassMat, false);
+  h.addTrim(0, 0.06, -halfL, halfW * 2, 0.14, 0.6, 0xfbbf24);
+  h.addTrim(0, 0.06, halfL, halfW * 2, 0.14, 0.6, 0xfbbf24);
+
+  for (const px of [-halfW, -15, 0, 15, halfW]) {
+    for (const pz of [-halfL, halfL]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(2.0, 7.6, 2.0), marbleBlock);
+      col.position.set(px, 3.8, pz);
+      h.group.add(col);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.5, 2.6), goldMat);
+      cap.position.set(px, 7.75, pz);
+      h.group.add(cap);
+    }
+  }
+
+  // Central Stepped Sanctuary Altar + Floating Golden Halo Obelisk
+  h.addBox(0, 0, 0, 16, 1.4, 16, marbleBlock);
+  h.addBox(0, 1.4, 0, 9.5, 1.8, 9.5, azureStone);
+  h.addTrim(0, 3.24, 0, 9.8, 0.14, 9.8, 0xfbbf24);
+  radarFeatures.push({
+    minX: -8,
+    maxX: 8,
+    minZ: -8,
+    maxZ: 8,
+    fill: 'rgba(251, 191, 36, 0.25)',
+    stroke: 'rgba(251, 191, 36, 0.72)',
+  });
+
+  // 4 cardinal ramps ascending to the stepped sanctuary
+  h.addRamp({ minX: -3.2, maxX: 3.2, minZ: 8, maxZ: 12.2, axis: 'z', lowY: 0, highY: 1.4, direction: -1 });
+  h.addRamp({ minX: -3.2, maxX: 3.2, minZ: -12.2, maxZ: -8, axis: 'z', lowY: 0, highY: 1.4, direction: 1 });
+  h.addRamp({ minX: 8, maxX: 12.2, minZ: -3.2, maxZ: 3.2, axis: 'x', lowY: 0, highY: 1.4, direction: -1 });
+  h.addRamp({ minX: -12.2, maxX: -8, minZ: -3.2, maxZ: 3.2, axis: 'x', lowY: 0, highY: 1.4, direction: 1 });
+  // Inner sanctuary golden ramps
+  h.addRamp({ minX: -2.4, maxX: 2.4, minZ: 4.75, maxZ: 8.0, axis: 'z', lowY: 1.4, highY: 3.2, direction: -1 });
+  h.addRamp({ minX: -2.4, maxX: 2.4, minZ: -8.0, maxZ: -4.75, axis: 'z', lowY: 1.4, highY: 3.2, direction: 1 });
+
+  // Central floating radiant crystal + dual rotating golden halo rings
+  const haloA = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.22, 16, 64), goldMat);
+  haloA.position.set(0, 10.6, 0);
+  haloA.rotation.x = Math.PI / 2.6;
+  h.group.add(haloA);
+
+  const haloB = new THREE.Mesh(new THREE.TorusGeometry(4.4, 0.16, 16, 56), goldMat);
+  haloB.position.set(0, 10.6, 0);
+  haloB.rotation.z = Math.PI / 3;
+  h.group.add(haloB);
+
+  const crystal = new THREE.Mesh(
+    new THREE.OctahedronGeometry(1.65, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.9,
+      roughness: 0.1,
+      metalness: 0.6,
+    })
+  );
+  crystal.position.set(0, 10.6, 0);
+  h.group.add(crystal);
+
+  // 4 elevated Marble Sniper Terraces in corners
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const tx = sx * 21;
+      const tz = sz * 22;
+      h.addBox(tx, 0, tz, 11, 3.6, 11, marbleBlock);
+      h.addTrim(tx, 3.66, tz, 11.2, 0.16, 11.2, 0xfbbf24);
+      // Corner cover plinth on terrace
+      h.addBox(tx - sx * 3.0, 3.6, tz - sz * 2.4, 2.2, 1.9, 2.2, azureStone);
+      radarFeatures.push({
+        minX: tx - 5.5,
+        maxX: tx + 5.5,
+        minZ: tz - 5.5,
+        maxZ: tz + 5.5,
+        fill: 'rgba(186, 230, 253, 0.24)',
+        stroke: 'rgba(56, 189, 248, 0.55)',
+      });
+      // Outer terrace ramp leading inward toward mid
+      h.addRamp({
+        minX: sx > 0 ? tx - 11.5 : tx + 5.5,
+        maxX: sx > 0 ? tx - 5.5 : tx + 11.5,
+        minZ: tz - 2.6,
+        maxZ: tz + 2.6,
+        axis: 'x',
+        lowY: 0,
+        highY: 3.6,
+        direction: sx > 0 ? 1 : -1,
+      });
+    }
+  }
+
+  // Spawn arch pillars & tactical waist-high shields
+  for (const zDir of [-1, 1]) {
+    h.addBox(0, 0, zDir * 24.5, 9.0, 2.0, 1.4, azureStone);
+    h.addBox(-8.5, 0, zDir * 26.5, 2.2, 5.2, 2.2, marbleBlock);
+    h.addBox(8.5, 0, zDir * 26.5, 2.2, 5.2, 2.2, marbleBlock);
+    h.addBox(0, 5.2, zDir * 26.5, 19.2, 1.2, 2.2, goldMat);
+  }
+
+  // 4 Sky-Lift Jump Pads for exhilarating airborne duels
+  h.addJumpPad(-17, 0, 19.2, 0, 0xfbbf24);
+  h.addJumpPad(17, 0, 19.2, 0, 0xfbbf24);
+  h.addJumpPad(0, 17, 17.5, 0, 0x38bdf8);
+  h.addJumpPad(0, -17, 17.5, 0, 0x38bdf8);
+
+  // Drifting sea of clouds below & surrounding islands
+  const clouds: THREE.Mesh[] = [];
+  const cloudCoords: [number, number, number, number, number, number][] = [
+    [-48, -9, -22, 26, 5, 20],
+    [52, -11, -18, 28, 6, 22],
+    [-44, -8, 28, 24, 5, 24],
+    [48, -10, 32, 30, 5, 22],
+    [0, -14, -56, 48, 7, 26],
+    [0, -13, 56, 46, 7, 26],
+    [-22, -16, 4, 34, 6, 30],
+    [24, -15, -6, 32, 6, 28],
+    [-68, 12, -38, 22, 4, 18],
+    [70, 16, 28, 24, 4, 16],
+  ];
+  for (const [cx, cy, cz, sx, sy, sz] of cloudCoords) {
+    const cloud = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), cloudMat);
+    cloud.position.set(cx, cy, cz);
+    cloud.scale.set(sx, sy, sz);
+    cloud.userData.baseX = cx;
+    h.group.add(cloud);
+    clouds.push(cloud);
+  }
+
+  return {
+    id: 'sky_citadel',
+    name: 'SKY CITADEL',
+    halfW,
+    halfL,
+    radarRange: 44,
+    radarFeatures,
+    atmosphere: {
+      skyTop: '#0284c7',
+      skyMid: '#7dd3fc',
+      skyHorizon: '#ffedd5',
+      skyHaze: '#fef3c7',
+      groundBounce: '#e0f2fe',
+      fogColor: 0xe0f2fe,
+      fogNear: 78,
+      fogFar: 225,
+      hemiSky: 0xffffff,
+      hemiGround: 0xfde68a,
+      hemiIntensity: 1.12,
+      sunColor: 0xfffbeb,
+      sunIntensity: 1.55,
+      sunPos: [38, 64, 24],
+    },
+    group: h.group,
+    colliders: h.colliders,
+    ramps: h.ramps,
+    jumpPads: h.jumpPads,
+    playerSpawn: { x: 0, y: 0, z: 31, yaw: 0 },
+    botSpawn: { x: 0, y: 0, z: -31, yaw: Math.PI },
+    update: h.makeUpdate((_dt, elapsed) => {
+      haloA.rotation.z = elapsed * 0.45;
+      haloB.rotation.y = -elapsed * 0.72;
+      haloB.rotation.x = Math.sin(elapsed * 0.8) * 0.35;
+      crystal.rotation.y = elapsed * 1.1;
+      crystal.position.y = 10.6 + Math.sin(elapsed * 1.8) * 0.45;
+      for (let i = 0; i < clouds.length; i++) {
+        clouds[i].position.x = (clouds[i].userData.baseX as number) + Math.sin(elapsed * 0.14 + i) * 3.5;
+      }
+    }),
+  };
+}
+
+/**
+ * NEON BAZAAR — Synthwave twilight rooftop & glowing cyber arcade marketplace
+ */
+function buildNeonBazaar(): ArenaData {
+  const halfW = 28;
+  const halfL = 38;
+  const h = createHelpers();
+  const radarFeatures: RadarRect[] = [];
+
+  const floorBump = createBumpTexture('grid', 14, 18);
+  const panelBump = createBumpTexture('panel', 1, 1);
+
+  const wetFloor = new THREE.MeshStandardMaterial({
+    map: createFloorTexture('#120c24', 'rgba(236,72,153,0.38)', 'rgba(34,211,238,0.22)', 14, 18),
+    bumpMap: floorBump,
+    bumpScale: 0.03,
+    roughness: 0.24,
+    metalness: 0.56,
+  });
+  const catwalkMat = new THREE.MeshStandardMaterial({
+    map: createFloorTexture('#1e1b4b', 'rgba(34,211,238,0.4)', 'rgba(236,72,153,0.18)', 4, 10),
+    bumpMap: floorBump,
+    bumpScale: 0.03,
+    roughness: 0.28,
+    metalness: 0.52,
+  });
+  const stallPink = new THREE.MeshStandardMaterial({
+    map: createBlockTexture('#831843', '#500724', '#f472b6'),
+    bumpMap: panelBump,
+    bumpScale: 0.045,
+    roughness: 0.34,
+    metalness: 0.38,
+  });
+  const stallCyan = new THREE.MeshStandardMaterial({
+    map: createBlockTexture('#0e7490', '#164e63', '#22d3ee'),
+    bumpMap: panelBump,
+    bumpScale: 0.045,
+    roughness: 0.34,
+    metalness: 0.38,
+  });
+  const obsidian = new THREE.MeshStandardMaterial({
+    map: createBlockTexture('#1e1b4b', '#0f172a', '#a855f7'),
+    bumpMap: panelBump,
+    bumpScale: 0.045,
+    roughness: 0.3,
+    metalness: 0.52,
+  });
+  const pinkGlow = new THREE.MeshStandardMaterial({
+    color: 0xf472b6,
+    emissive: 0xec4899,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+  });
+  const cyanGlow = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+  });
+
+  // Reflective dark synthwave deck
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 2, 1.4, halfL * 2 + 2), wetFloor);
+  floor.position.set(0, -0.7, 0);
+  floor.receiveShadow = true;
+  h.group.add(floor);
+
+  // Perimeter dark arcade walls with glowing neon horizon strips
+  const wT = 2;
+  const wH = 10;
+  h.addBox(0, 0, -halfL - wT / 2, halfW * 2 + wT * 2, wH, wT, obsidian, false);
+  h.addBox(0, 0, halfL + wT / 2, halfW * 2 + wT * 2, wH, wT, obsidian, false);
+  h.addBox(-halfW - wT / 2, 0, 0, wT, wH, halfL * 2, obsidian, false);
+  h.addBox(halfW + wT / 2, 0, 0, wT, wH, halfL * 2, obsidian, false);
+  h.addTrim(0, 2.2, -halfL, halfW * 2, 0.22, 0.22, 0xec4899);
+  h.addTrim(0, 2.2, halfL, halfW * 2, 0.22, 0.22, 0x22d3ee);
+  h.addTrim(-halfW, 4.8, 0, 0.22, 0.22, halfL * 2, 0xa855f7);
+  h.addTrim(halfW, 4.8, 0, 0.22, 0.22, halfL * 2, 0xa855f7);
+
+  // Glowing floor lane guides
+  h.addTrim(-6, 0.03, 0, 0.24, 0.05, halfL * 1.9, 0x22d3ee);
+  h.addTrim(6, 0.03, 0, 0.24, 0.05, halfL * 1.9, 0xec4899);
+
+  // Central Cyber Dais + Spinning Holographic Energy Cube & Ring
+  h.addBox(0, 0, 0, 11, 1.5, 11, obsidian);
+  h.addTrim(0, 1.56, 0, 11.2, 0.14, 11.2, 0xec4899);
+  radarFeatures.push({
+    minX: -5.5,
+    maxX: 5.5,
+    minZ: -5.5,
+    maxZ: 5.5,
+    fill: 'rgba(236, 72, 153, 0.28)',
+    stroke: 'rgba(34, 211, 238, 0.72)',
+  });
+  h.addRamp({ minX: -2.8, maxX: 2.8, minZ: 5.5, maxZ: 9.8, axis: 'z', lowY: 0, highY: 1.5, direction: -1 });
+  h.addRamp({ minX: -2.8, maxX: 2.8, minZ: -9.8, maxZ: -5.5, axis: 'z', lowY: 0, highY: 1.5, direction: 1 });
+
+  const holoCube = new THREE.Mesh(
+    new THREE.BoxGeometry(2.6, 2.6, 2.6),
+    new THREE.MeshStandardMaterial({
+      color: 0xf472b6,
+      emissive: 0xd946ef,
+      emissiveIntensity: 1.1,
+      roughness: 0.12,
+      metalness: 0.75,
+    })
+  );
+  holoCube.position.set(0, 7.6, 0);
+  h.group.add(holoCube);
+
+  const holoRing = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.18, 16, 64), cyanGlow);
+  holoRing.position.set(0, 7.6, 0);
+  holoRing.rotation.x = Math.PI / 2;
+  h.group.add(holoRing);
+
+  // Two Cyber Torii / Neon Archways framing the main avenue
+  for (const zDir of [-1, 1]) {
+    const az = zDir * 18;
+    const archMat = zDir === 1 ? cyanGlow : pinkGlow;
+    h.addBox(-8.2, 0, az, 1.8, 7.8, 1.8, obsidian);
+    h.addBox(8.2, 0, az, 1.8, 7.8, 1.8, obsidian);
+    h.addBox(0, 7.4, az, 20, 1.4, 2.2, obsidian);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.5, 2.4), archMat);
+    sign.position.set(0, 8.2, az);
+    h.group.add(sign);
+  }
+
+  // Elevated Neon Side Sky-Walk Catwalks + Ramps
+  for (const side of [-1, 1]) {
+    const cx = side * 22;
+    h.addBox(cx, 0, 0, 7.4, 3.4, 42, catwalkMat);
+    h.addTrim(cx - side * 3.65, 3.55, 0, 0.2, 0.28, 42, side === 1 ? 0xec4899 : 0x22d3ee);
+    radarFeatures.push({
+      minX: cx - 3.7,
+      maxX: cx + 3.7,
+      minZ: -21,
+      maxZ: 21,
+      fill: 'rgba(168, 85, 247, 0.24)',
+      stroke: 'rgba(236, 72, 153, 0.5)',
+    });
+    h.addRamp({ minX: cx - 2.6, maxX: cx + 2.6, minZ: 21, maxZ: 29, axis: 'z', lowY: 0, highY: 3.4, direction: -1 });
+    h.addRamp({ minX: cx - 2.6, maxX: cx + 2.6, minZ: -29, maxZ: -21, axis: 'z', lowY: 0, highY: 3.4, direction: 1 });
+    // Neon market awning stalls under mid flank creating CQB alleys
+    h.addBox(side * 12.2, 0, 9.5, 5.2, 2.5, 4.4, side === 1 ? stallPink : stallCyan);
+    h.addBox(side * 12.2, 0, -9.5, 5.2, 2.5, 4.4, side === 1 ? stallCyan : stallPink);
+    h.addTrim(side * 12.2, 2.62, 9.5, 5.4, 0.16, 4.6, side === 1 ? 0xf472b6 : 0x22d3ee);
+    h.addTrim(side * 12.2, 2.62, -9.5, 5.4, 0.16, 4.6, side === 1 ? 0x22d3ee : 0xf472b6);
+    // Catwalk sniper blocks
+    h.addBox(cx - side * 1.4, 3.4, 0, 1.8, 1.8, 3.6, obsidian);
+  }
+
+  // Spawn cover booths
+  for (const zDir of [-1, 1]) {
+    const mat = zDir === 1 ? stallCyan : stallPink;
+    h.addBox(0, 0, zDir * 25.5, 8.2, 1.9, 1.8, mat);
+  }
+
+  // 6 Neon Cyber Jump Pads for high-tempo rooftop rotations
+  const pads: [number, number, number][] = [
+    [-14, 24, 0x22d3ee],
+    [14, 24, 0xec4899],
+    [-14, -24, 0x22d3ee],
+    [14, -24, 0xec4899],
+    [-15.5, 0, 0xa855f7],
+    [15.5, 0, 0xa855f7],
+  ];
+  for (const [px, pz, col] of pads) {
+    h.addJumpPad(px, pz, 18.8, 0, col);
+  }
+
+  // Surrounding Cyberpunk Skyline Towers with Glowing Rooftop Neon Bands
+  const towers: [number, number, number, number, number, number][] = [
+    [-52, -32, 18, 52, 18, 0xec4899],
+    [54, -28, 20, 62, 20, 0x22d3ee],
+    [-50, 26, 20, 44, 22, 0xa855f7],
+    [52, 28, 18, 48, 20, 0xec4899],
+    [-20, -62, 26, 68, 18, 0x22d3ee],
+    [22, -64, 24, 54, 18, 0xa855f7],
+    [-18, 64, 24, 56, 18, 0xec4899],
+    [24, 62, 26, 64, 18, 0x22d3ee],
+  ];
+  for (const [tx, tz, tw, th, td, neonCol] of towers) {
+    const tMesh = new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), obsidian);
+    tMesh.position.set(tx, th / 2 - 4, tz);
+    h.group.add(tMesh);
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(tw + 0.5, 1.1, td + 0.5),
+      new THREE.MeshBasicMaterial({ color: neonCol })
+    );
+    band.position.set(tx, th - 6, tz);
+    h.group.add(band);
+  }
+
+  return {
+    id: 'neon_bazaar',
+    name: 'NEON BAZAAR',
+    halfW,
+    halfL,
+    radarRange: 46,
+    radarFeatures,
+    atmosphere: {
+      skyTop: '#0f0524',
+      skyMid: '#581c87',
+      skyHorizon: '#ec4899',
+      skyHaze: '#fb923c',
+      groundBounce: '#1e1b4b',
+      fogColor: 0x3b0764,
+      fogNear: 72,
+      fogFar: 220,
+      hemiSky: 0xf472b6,
+      hemiGround: 0x1e1b4b,
+      hemiIntensity: 1.08,
+      sunColor: 0xfda4af,
+      sunIntensity: 1.48,
+      sunPos: [-36, 48, 30],
+    },
+    group: h.group,
+    colliders: h.colliders,
+    ramps: h.ramps,
+    jumpPads: h.jumpPads,
+    playerSpawn: { x: 0, y: 0, z: 32, yaw: 0 },
+    botSpawn: { x: 0, y: 0, z: -32, yaw: Math.PI },
+    update: h.makeUpdate((_dt, elapsed) => {
+      holoCube.rotation.x = elapsed * 0.55;
+      holoCube.rotation.y = elapsed * 0.85;
+      holoCube.position.y = 7.6 + Math.sin(elapsed * 1.9) * 0.5;
+      holoRing.rotation.z = elapsed * 0.6;
+      holoRing.rotation.x = Math.PI / 2 + Math.sin(elapsed * 0.9) * 0.25;
+    }),
+  };
+}
+
 export function buildMap(id: MapId): ArenaData {
   switch (id) {
     case 'docks':
@@ -661,6 +1141,10 @@ export function buildMap(id: MapId): ArenaData {
       return buildCrossroads();
     case 'big_arena':
       return buildBigArena();
+    case 'sky_citadel':
+      return buildSkyCitadel();
+    case 'neon_bazaar':
+      return buildNeonBazaar();
     case 'arena':
     default:
       return buildArena();

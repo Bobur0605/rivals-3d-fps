@@ -12,7 +12,7 @@ const PORT = Number(process.env.PORT || 3001);
 const TARGET_ROUNDS = 5;
 const MAX_HP = 100;
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const VALID_MAPS = ['arena', 'docks', 'crossroads', 'big_arena'];
+const VALID_MAPS = ['arena', 'docks', 'crossroads', 'big_arena', 'sky_citadel', 'neon_bazaar'];
 const cleanMapId = (id) => (VALID_MAPS.includes(id) ? id : 'arena');
 
 const MIME_TYPES = {

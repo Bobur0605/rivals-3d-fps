@@ -81,11 +81,11 @@ export function createWeaponViewRig(id: WeaponId): WeaponViewRig {
     root.add(box(0.046, 0.044, 0.09, darkMetal, 0, 0.026, -0.82)); // muzzle brake
     // Tall scope
     root.add(box(0.028, 0.04, 0.18, midMetal, 0, 0.062, -0.06));
-    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.028, 0.32, 12), darkMetal);
+    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.028, 0.32, 20), darkMetal);
     scope.rotation.x = Math.PI / 2;
     scope.position.set(0, 0.105, -0.08);
     root.add(scope);
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.015, 12), cyanGlow);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.015, 20), cyanGlow);
     lens.rotation.x = Math.PI / 2;
     lens.position.set(0, 0.105, -0.24);
     root.add(lens);
@@ -120,14 +120,14 @@ export function createWeaponViewRig(id: WeaponId): WeaponViewRig {
     muzzleOffset.set(0, 0.04, -0.75);
   } else {
     // Grenade
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.092, 14, 12), oliveMat);
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.092, 22, 18), oliveMat);
     body.scale.set(1, 1.15, 1);
     root.add(body);
     root.add(box(0.065, 0.06, 0.065, midMetal, 0, 0.11, 0));
-    const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), redGlow);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), redGlow);
     led.position.set(0, 0.145, 0.02);
     root.add(led);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.006, 8, 16), lightMetal);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.006, 12, 24), lightMetal);
     ring.position.set(0.045, 0.11, 0);
     root.add(ring);
     basePos.set(0.28, -0.26, -0.36);

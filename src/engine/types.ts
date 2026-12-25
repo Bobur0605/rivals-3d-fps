@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 
-export type MapId = 'arena' | 'docks' | 'crossroads' | 'big_arena';
+export type MapId = 'arena' | 'docks' | 'crossroads' | 'big_arena' | 'sky_citadel' | 'neon_bazaar';
 
 export interface MapAtmosphere {
   skyTop: string;

@@ -189,6 +189,7 @@ export class RivalsGame {
   private readonly gyro: GyroController;
   private readonly refs: GameHudRefs;
   private isTouchHardware = detectTouchDevice();
+  private needsOrientationRelock = false;
   private touchPref: TouchPref = 'auto';
   private touchLookSens = 1.0;
   private sprintRadius = 0.72;
@@ -252,13 +253,13 @@ export class RivalsGame {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: !this.isTouchHardware,
+      antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.isTouchHardware ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = this.isTouchHardware ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -271,9 +272,9 @@ export class RivalsGame {
     // Important: camera MUST be in the scene so weapon view-models attached to it render!
     this.scene.add(this.camera);
 
-    // Sky dome (texture swaps cleanly per map)
+    // Sky dome (smooth high-segment sphere, texture swaps cleanly per map)
     this.skyMat = new THREE.MeshBasicMaterial({ map: createSkyTexture(), side: THREE.BackSide, fog: false });
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(235, 32, 20), this.skyMat);
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(235, 48, 28), this.skyMat);
     this.scene.add(sky);
 
     // Bright daylight lighting (colors update per map)
@@ -710,9 +711,9 @@ export class RivalsGame {
   private getTargetPixelRatio(): number {
     const raw = window.devicePixelRatio || 1;
     if (!this.isTouchHardware) return Math.min(raw, 2);
-    if (this.qualityTier === 'high') return Math.min(raw, 1.5);
-    if (this.qualityTier === 'balanced') return Math.min(raw, 1.25);
-    return Math.min(raw, 1.0);
+    if (this.qualityTier === 'high') return Math.min(raw, 2.0);
+    if (this.qualityTier === 'balanced') return Math.min(raw, 1.5);
+    return Math.min(raw, 1.15);
   }
 
   private applyQualityTier(tier: QualityTier): void {
@@ -736,9 +737,7 @@ export class RivalsGame {
       this.renderer.shadowMap.needsUpdate = true;
     } else {
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = this.isTouchHardware
-        ? THREE.PCFShadowMap
-        : THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.renderer.shadowMap.autoUpdate = true;
     }
 
@@ -780,7 +779,7 @@ export class RivalsGame {
   }
 
   private applyArenaMaterialQuality(tier: QualityTier): void {
-    const aniso = !this.isTouchHardware ? 4 : tier === 'low' ? 1 : 2;
+    const aniso = !this.isTouchHardware ? 8 : tier === 'high' ? 4 : tier === 'balanced' ? 2 : 1;
     const enableBump = tier === 'high';
     this.arena.group.traverse((child) => {
       const mesh = child as THREE.Mesh;
@@ -915,6 +914,8 @@ export class RivalsGame {
   private bindEvents(): void {
     window.addEventListener('resize', this.onResize);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    document.addEventListener('fullscreenchange', this.onFullscreenChange);
     this.refs.playBtn.addEventListener('click', this.onPlayClick);
     this.refs.restartBtn.addEventListener('click', this.onRestartClick);
 
@@ -1079,7 +1080,7 @@ export class RivalsGame {
       this.refs.perfDiag.classList.toggle('hidden', !this.diagOpen);
     });
 
-    // Runtime fallback: any real finger touch promotes touch mode when set to AVTO
+    // Runtime fallback: touch promotion + re-lock landscape fullscreen after phone unlock
     window.addEventListener(
       'pointerdown',
       (e) => {
@@ -1088,6 +1089,10 @@ export class RivalsGame {
           if (this.isLocked && this.useTouch()) {
             this.activateTouchUi();
           }
+        }
+        if (this.needsOrientationRelock && this.isLocked && this.useTouch() && !this.touch.isEditing()) {
+          this.needsOrientationRelock = false;
+          this.requestLandscapeFullscreen();
         }
       },
       { passive: true }
@@ -1435,37 +1440,45 @@ export class RivalsGame {
     this.touch.setVisible(true);
   }
 
+  private tryLockLandscapeOnly(): void {
+    try {
+      const orient = screen.orientation as ScreenOrientation & {
+        lock?: (mode: string) => Promise<void>;
+      };
+      orient?.lock?.('landscape')?.catch(() => {});
+    } catch {
+      // Orientation lock unsupported (e.g., iOS Safari)
+    }
+  }
+
+  private requestLandscapeFullscreen(): void {
+    try {
+      const docEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      const fsPromise = docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.();
+      if (fsPromise && typeof (fsPromise as Promise<void>).then === 'function') {
+        (fsPromise as Promise<void>)
+          .then(() => this.tryLockLandscapeOnly())
+          .catch(() => this.tryLockLandscapeOnly());
+      } else {
+        this.tryLockLandscapeOnly();
+      }
+    } catch {
+      // Ignore fullscreen errors on iOS / embedded WebViews
+    }
+  }
+
   private enterPlaySession(): void {
     if (this.useTouch()) {
       this.isLocked = true;
+      this.needsOrientationRelock = false;
       this.refs.overlay.classList.add('hidden');
       this.refs.hud.classList.remove('hidden');
       this.refs.worldUi.classList.remove('hidden');
       this.activateTouchUi();
       // Auto-enter fullscreen + lock to landscape orientation on Android Chrome/Edge
-      try {
-        const docEl = document.documentElement as HTMLElement & {
-          webkitRequestFullscreen?: () => Promise<void> | void;
-        };
-        const fsPromise = docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.();
-        const lockLandscape = () => {
-          try {
-            const orient = screen.orientation as ScreenOrientation & {
-              lock?: (mode: string) => Promise<void>;
-            };
-            orient?.lock?.('landscape')?.catch(() => {});
-          } catch {
-            // Orientation lock unsupported (e.g., iOS Safari)
-          }
-        };
-        if (fsPromise && typeof (fsPromise as Promise<void>).then === 'function') {
-          (fsPromise as Promise<void>).then(lockLandscape).catch(lockLandscape);
-        } else {
-          lockLandscape();
-        }
-      } catch {
-        // Ignore fullscreen errors on iOS / embedded WebViews
-      }
+      this.requestLandscapeFullscreen();
     } else {
       document.body.classList.remove('touch-active');
       this.touch.setVisible(false);
@@ -1758,6 +1771,26 @@ export class RivalsGame {
     this.renderer.setSize(w, h);
   };
 
+  private readonly onVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') {
+      this.player.clearInputs();
+      return;
+    }
+    if (this.isLocked && this.useTouch()) {
+      this.tryLockLandscapeOnly();
+      if (!document.fullscreenElement || window.innerHeight > window.innerWidth) {
+        this.needsOrientationRelock = true;
+      }
+    }
+  };
+
+  private readonly onFullscreenChange = (): void => {
+    if (!document.fullscreenElement && this.isLocked && this.useTouch()) {
+      this.needsOrientationRelock = true;
+      this.tryLockLandscapeOnly();
+    }
+  };
+
   private readonly onPointerLockChange = (): void => {
     if (this.useTouch()) return;
     this.isLocked = document.pointerLockElement === this.renderer.domElement;
@@ -1771,6 +1804,7 @@ export class RivalsGame {
   };
 
   private handleSessionPaused(): void {
+    this.needsOrientationRelock = false;
     this.player.clearInputs();
     this.weapons.clearInput();
     this.touch.setVisible(false);
@@ -2178,6 +2212,8 @@ export class RivalsGame {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
     this.refs.playBtn.removeEventListener('click', this.onPlayClick);
     this.refs.restartBtn.removeEventListener('click', this.onRestartClick);
     this.detachPlayerInput();
