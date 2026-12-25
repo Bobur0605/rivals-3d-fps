@@ -23,7 +23,10 @@ interface ThrownGrenade {
   mesh: THREE.Group;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
+  angVel: THREE.Vector3;
   fuse: number;
+  grounded: boolean;
+  bounces: number;
   ledMat: THREE.MeshStandardMaterial;
   remote: boolean;
 }
@@ -543,63 +546,211 @@ export class WeaponManager {
   private createGrenadeEntity(pos: THREE.Vector3, vel: THREE.Vector3, remote: boolean): void {
     const mesh = new THREE.Group();
     const body = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 12, 10),
-      new THREE.MeshStandardMaterial({ color: remote ? 0x7f1d1d : 0x3f6212, roughness: 0.5, metalness: 0.25 })
+      new THREE.SphereGeometry(0.18, 16, 12),
+      new THREE.MeshStandardMaterial({ color: remote ? 0x7f1d1d : 0x3f6212, roughness: 0.45, metalness: 0.35 })
     );
+    body.scale.set(0.92, 1.12, 0.92);
     mesh.add(body);
+    // Metal top fuse collar so spin/tumble reads clearly in mid-air & on bounce
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.065, 0.075, 0.08, 12),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.32, metalness: 0.78 })
+    );
+    collar.position.set(0, 0.19, 0);
+    mesh.add(collar);
     const ledMat = new THREE.MeshStandardMaterial({
       color: 0xef4444,
       emissive: 0xef4444,
       emissiveIntensity: 1.8,
     });
-    const led = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), ledMat);
-    led.position.set(0, 0.2, 0);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), ledMat);
+    led.position.set(0, 0.25, 0);
     mesh.add(led);
     mesh.position.copy(pos);
     this.scene.add(mesh);
-    this.grenades.push({ mesh, pos, vel, fuse: 1.8, ledMat, remote });
+
+    // CS2-style initial forward tumble perpendicular to throw velocity
+    const horiz = new THREE.Vector3(vel.x, 0, vel.z);
+    const spinAxis =
+      horiz.lengthSq() > 0.1
+        ? new THREE.Vector3(0, 1, 0).cross(horiz.normalize())
+        : new THREE.Vector3(1, 0, 0);
+    const angVel = spinAxis.multiplyScalar(11.5).add(new THREE.Vector3(0, (Math.random() - 0.5) * 4.5, 0));
+
+    this.grenades.push({
+      mesh,
+      pos,
+      vel,
+      angVel,
+      fuse: 1.55,
+      grounded: false,
+      bounces: 0,
+      ledMat,
+      remote,
+    });
   }
 
   private throwGrenade(): void {
     this.audio.playGrenadeThrow();
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-    const pos = this.camera.position.clone().addScaledVector(forward, 0.85);
-    const vel = forward.multiplyScalar(22).add(new THREE.Vector3(0, 6.2, 0));
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+    // Slight upward throw loft (mirrors CS2's crisp overhead HE release angle)
+    const throwDir = forward.clone().add(new THREE.Vector3(0, 0.21, 0)).normalize();
+    // Release slightly from the player's right hand
+    const pos = this.camera.position
+      .clone()
+      .addScaledVector(forward, 0.68)
+      .addScaledVector(right, 0.16)
+      .add(new THREE.Vector3(0, -0.1, 0));
+
+    // Inherit player movement momentum (run-throw, jump-throw, strafe curve like CS2!)
+    const pVel = this.player.velocity;
+    const vel = throwDir.multiplyScalar(20.2);
+    vel.x += pVel.x * 0.72;
+    vel.y += Math.max(-2.5, Math.min(8.5, pVel.y * 0.42));
+    vel.z += pVel.z * 0.72;
+
     this.createGrenadeEntity(pos, vel, false);
     this.onLocalGrenadeThrow?.(pos, vel);
   }
 
   private updateGrenades(dt: number): void {
     const RADIUS = 0.2;
+    const GRAVITY = 29.5;
+    const AIR_DRAG = Math.exp(-0.22 * dt);
+    const WALL_RESTITUTION = 0.46;
+    const FLOOR_RESTITUTION = 0.42;
+    const WALL_FRICTION = 0.78;
+    const FLOOR_FRICTION = 0.62;
+    const ROLL_DRAG = Math.exp(-7.5 * dt);
+
+    const step = new THREE.Vector3();
+    const dir = new THREE.Vector3();
+    const vnVec = new THREE.Vector3();
+    const vtVec = new THREE.Vector3();
+    const bounceSpin = new THREE.Vector3();
+    const spinQuat = new THREE.Quaternion();
+    const spinAxis = new THREE.Vector3();
+    const downDir = new THREE.Vector3(0, -1, 0);
+
     for (let i = this.grenades.length - 1; i >= 0; i--) {
       const g = this.grenades[i];
       g.fuse -= dt;
 
-      // Gravity & motion
-      g.vel.y -= 26 * dt;
-      const step = g.vel.clone().multiplyScalar(dt);
-      const stepDist = step.length();
-      if (stepDist > 1e-4) {
-        const dir = step.clone().divideScalar(stepDist);
-        const hit = raycastWorld(g.pos, dir, stepDist + RADIUS, this.arena.colliders, this.arena.ramps);
-        if (hit) {
-          g.pos.copy(hit.point).addScaledVector(hit.normal, RADIUS + 0.01);
-          const vn = g.vel.dot(hit.normal);
-          g.vel.addScaledVector(hit.normal, -1.55 * vn);
-          g.vel.multiplyScalar(0.76);
-          if (Math.abs(vn) > 2.2) this.audio.playGrenadeBounce();
+      if (!g.grounded) {
+        g.vel.y -= GRAVITY * dt;
+        g.vel.multiplyScalar(AIR_DRAG);
+      } else {
+        // Sharp CS2 rolling deceleration on floor so grenade settles cleanly instead of sliding
+        g.vel.x *= ROLL_DRAG;
+        g.vel.z *= ROLL_DRAG;
+        g.vel.y = 0;
+        if (Math.hypot(g.vel.x, g.vel.z) < 0.16) {
+          g.vel.set(0, 0, 0);
+          g.angVel.set(0, 0, 0);
         } else {
+          // Verify flat ground still exists underneath (e.g. rolling off a ledge or ramp!)
+          const downHit = raycastWorld(
+            g.pos,
+            downDir,
+            RADIUS + 0.12,
+            this.arena.colliders,
+            this.arena.ramps
+          );
+          if (!downHit && g.pos.y > RADIUS + 0.08) {
+            g.grounded = false;
+          }
+        }
+      }
+
+      // Multi-bounce substep (up to 3 crisp bank-shots per frame like CS2 Source 2 physics)
+      let remaining = dt;
+      for (let sub = 0; sub < 3 && remaining > 1e-4; sub++) {
+        step.copy(g.vel).multiplyScalar(remaining);
+        const stepDist = step.length();
+        if (stepDist < 1e-5) break;
+
+        dir.copy(step).divideScalar(stepDist);
+        const hit = raycastWorld(g.pos, dir, stepDist + RADIUS, this.arena.colliders, this.arena.ramps);
+        if (!hit) {
           g.pos.add(step);
+          break;
+        }
+
+        // Advance to contact point minus surface offset
+        const travel = Math.max(0, hit.distance - RADIUS);
+        const frac = Math.min(1, travel / (stepDist + 1e-6));
+        g.pos.copy(hit.point).addScaledVector(hit.normal, RADIUS + 0.008);
+        remaining *= Math.max(0, 1 - frac);
+
+        const n = hit.normal;
+        const vn = g.vel.dot(n);
+        if (vn >= 0) continue;
+
+        const isFloor = n.y > 0.65;
+        const isFlatFloor = n.y > 0.92;
+        vnVec.copy(n).multiplyScalar(vn);
+        vtVec.copy(g.vel).sub(vnVec);
+
+        const restitution = isFloor ? FLOOR_RESTITUTION : WALL_RESTITUTION;
+        const friction = isFloor ? FLOOR_FRICTION : WALL_FRICTION;
+
+        const nextVn = -vn * restitution;
+        vtVec.multiplyScalar(friction);
+
+        if (isFlatFloor && nextVn < 1.15) {
+          g.vel.copy(vtVec);
+          g.vel.y = 0;
+          g.grounded = true;
+        } else {
+          g.vel.copy(vtVec).addScaledVector(n, nextVn);
+          g.grounded = false;
+        }
+
+        // Bounce-driven spin kick (angular impulse from tangential slide against surface normal)
+        bounceSpin.crossVectors(n, vtVec).multiplyScalar(2.4);
+        g.angVel.lerp(bounceSpin, 0.72);
+        g.bounces += 1;
+
+        const impactSpeed = Math.abs(vn);
+        if (impactSpeed > 1.35) {
+          this.audio.playGrenadeBounce(Math.min(1, impactSpeed / 12));
+        }
+      }
+
+      // Safety clamp so grenades never tunnel below the floor plane
+      if (g.pos.y < RADIUS) {
+        g.pos.y = RADIUS;
+        if (g.vel.y < -1.15) {
+          const impact = Math.abs(g.vel.y);
+          g.vel.y = impact * FLOOR_RESTITUTION;
+          g.vel.x *= FLOOR_FRICTION;
+          g.vel.z *= FLOOR_FRICTION;
+          this.audio.playGrenadeBounce(Math.min(1, impact / 12));
+        } else {
+          g.vel.y = 0;
+          g.grounded = true;
+        }
+      }
+
+      // Physical angular tumble rotation (naturally slows to stop when settled)
+      const spinMag = g.angVel.length();
+      if (spinMag > 0.08) {
+        spinAxis.copy(g.angVel).divideScalar(spinMag);
+        spinQuat.setFromAxisAngle(spinAxis, spinMag * dt);
+        g.mesh.quaternion.premultiply(spinQuat);
+        if (g.grounded) {
+          g.angVel.multiplyScalar(ROLL_DRAG);
+        } else {
+          g.angVel.multiplyScalar(Math.exp(-0.65 * dt));
         }
       }
 
       // Flash warning LED faster near detonation
-      const blinkFreq = g.fuse < 0.6 ? 28 : 10;
-      g.ledMat.emissiveIntensity = Math.sin(g.fuse * blinkFreq) > 0 ? 2.4 : 0.2;
+      const blinkFreq = g.fuse < 0.55 ? 30 : 11;
+      g.ledMat.emissiveIntensity = Math.sin(g.fuse * blinkFreq) > 0 ? 2.6 : 0.15;
 
       g.mesh.position.copy(g.pos);
-      g.mesh.rotation.x += dt * 7;
-      g.mesh.rotation.z += dt * 5;
 
       if (g.fuse <= 0) {
         this.detonateGrenade(g.pos, g.remote);

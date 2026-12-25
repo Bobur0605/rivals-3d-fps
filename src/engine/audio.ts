@@ -122,8 +122,13 @@ export class SoundEngine {
     this.playTone('sine', 240, 480, 0.09, 0.08);
   }
 
-  public playGrenadeBounce(): void {
-    this.playTone('triangle', 740, 320, 0.055, 0.1);
+  public playGrenadeBounce(strength = 1): void {
+    const s = Math.min(1, Math.max(0.18, strength));
+    // Crisp metallic clink + solid body thud like CS2 grenades
+    const jitter = 0.94 + Math.random() * 0.14;
+    this.playTone('triangle', 1240 * jitter, 680 * jitter, 0.048, 0.11 * s);
+    this.playTone('sine', 2180 * jitter, 1520 * jitter, 0.036, 0.06 * s);
+    this.playNoise(0.03, 'bandpass', 2200, 900, 0.07 * s);
   }
 
   public playExplosion(): void {
