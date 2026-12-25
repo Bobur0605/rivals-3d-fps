@@ -39,6 +39,7 @@ const STATE_LABELS: Record<MoveState, string> = {
 const TARGET_ROUNDS = 5;
 
 type MatchPhase = 'menu' | 'countdown' | 'playing' | 'round_end' | 'match_end';
+type QualityTier = 'high' | 'balanced' | 'low';
 
 export interface GameHudRefs {
   hud: HTMLElement;
@@ -149,6 +150,10 @@ export class RivalsGame {
   private readonly pmrem: THREE.PMREMGenerator;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private readonly ambientMotes: THREE.Points;
+  private qualityTier: QualityTier = 'high';
+  private perfSampleFrames = 0;
+  private perfSampleTime = 0;
+  private perfWarmupTimer = 2.0;
   private arena: ArenaData;
   private currentMapId: MapId = 'arena';
   private readonly audio: SoundEngine;
@@ -223,11 +228,15 @@ export class RivalsGame {
   constructor(canvas: HTMLCanvasElement, refs: GameHudRefs) {
     this.refs = refs;
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: !this.isTouchHardware,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.isTouchHardware ? 1.5 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isTouchHardware ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -309,6 +318,9 @@ export class RivalsGame {
     this.remotePlayer = new RemotePlayer();
     this.remotePlayer.group.visible = false;
     this.scene.add(this.remotePlayer.group);
+
+    this.qualityTier = this.detectInitialQualityTier();
+    this.applyQualityTier(this.qualityTier);
 
     this.net = new NetClient();
     this.net.onMessage = (msg) => this.handleServerMessage(msg);
@@ -649,6 +661,131 @@ export class RivalsGame {
     }
   }
 
+  private detectInitialQualityTier(): QualityTier {
+    if (!this.isTouchHardware) return 'high';
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+      // Older mobile GPUs (e.g. Galaxy S10+ Mali-G76 / Adreno 640) start smooth in balanced mode
+      if (
+        /Mali-G(31|51|52|57|71|72|76)|Mali-T|Adreno.*(3\d\d|4\d\d|5\d\d|61\d|62\d|63\d|640)|PowerVR|Apple A(9|10|11|12)\b/i.test(
+          gpu
+        )
+      ) {
+        return 'balanced';
+      }
+    } catch {
+      // Ignore restricted WebGL debug extensions; adaptive FPS tuner handles fallback
+    }
+    return 'high';
+  }
+
+  private getTargetPixelRatio(): number {
+    const raw = window.devicePixelRatio || 1;
+    if (!this.isTouchHardware) return Math.min(raw, 2);
+    if (this.qualityTier === 'high') return Math.min(raw, 1.5);
+    if (this.qualityTier === 'balanced') return Math.min(raw, 1.0);
+    return 0.85;
+  }
+
+  private applyQualityTier(tier: QualityTier): void {
+    this.qualityTier = tier;
+    this.perfSampleFrames = 0;
+    this.perfSampleTime = 0;
+    this.perfWarmupTimer = 1.6;
+
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+
+    // Shadow tuning: desktop 2048 live; mobile high 1024 live; balanced 1024 static baked once; low off
+    const targetShadowSize = !this.isTouchHardware ? 2048 : tier === 'low' ? 0 : 1024;
+    if (tier === 'low') {
+      this.renderer.shadowMap.enabled = false;
+      this.renderer.shadowMap.autoUpdate = false;
+    } else if (tier === 'balanced') {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.needsUpdate = true;
+    } else {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = this.isTouchHardware
+        ? THREE.PCFShadowMap
+        : THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.autoUpdate = true;
+    }
+
+    if (targetShadowSize > 0 && this.sunLight.shadow.mapSize.x !== targetShadowSize) {
+      this.sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+      this.renderer.shadowMap.needsUpdate = true;
+    } else if (targetShadowSize === 0 && this.sunLight.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      this.sunLight.shadow.map = null;
+    }
+
+    // Toggle expensive per-pixel lighting features gracefully
+    this.rimLight.visible = tier === 'high';
+    this.ambientMotes.visible = tier === 'high';
+    const a = this.arena.atmosphere;
+    this.hemiLight.intensity =
+      tier === 'high'
+        ? a.hemiIntensity
+        : tier === 'balanced'
+          ? a.hemiIntensity + 0.16
+          : a.hemiIntensity + 0.34;
+    this.scene.environment = tier === 'low' ? null : (this.envRT?.texture ?? null);
+
+    // Avoid frozen ghost shadows under moving characters in static-shadow mode
+    const actorShadows = tier === 'high';
+    const setActorShadow = (obj: THREE.Object3D) => {
+      obj.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          child.castShadow = actorShadows;
+        }
+      });
+    };
+    setActorShadow(this.bot.group);
+    setActorShadow(this.remotePlayer.group);
+
+    this.applyArenaMaterialQuality(tier);
+  }
+
+  private applyArenaMaterialQuality(tier: QualityTier): void {
+    const aniso = !this.isTouchHardware ? 4 : tier === 'high' ? 2 : 1;
+    const enableBump = tier === 'high';
+    this.arena.group.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        const std = m as THREE.MeshStandardMaterial;
+        if (!std || !std.isMeshStandardMaterial) continue;
+        if (!('__origBumpSaved' in std.userData)) {
+          std.userData.__origBumpSaved = true;
+          std.userData.__origBumpMap = std.bumpMap;
+          std.userData.__origBumpScale = std.bumpScale;
+        }
+        const nextBump = enableBump ? (std.userData.__origBumpMap as THREE.Texture | null) : null;
+        if (std.bumpMap !== nextBump) {
+          std.bumpMap = nextBump;
+          std.bumpScale = (std.userData.__origBumpScale as number) ?? 0.04;
+          std.needsUpdate = true;
+        }
+        if (std.map && std.map.anisotropy !== aniso) {
+          std.map.anisotropy = aniso;
+          std.map.needsUpdate = true;
+        }
+        if (std.bumpMap && std.bumpMap.anisotropy !== aniso) {
+          std.bumpMap.anisotropy = aniso;
+          std.bumpMap.needsUpdate = true;
+        }
+      }
+    });
+  }
+
   private applyAtmosphere(arena: ArenaData): void {
     const a = arena.atmosphere;
     this.scene.fog = new THREE.Fog(a.fogColor, a.fogNear, a.fogFar);
@@ -658,21 +795,30 @@ export class RivalsGame {
     this.skyMat.needsUpdate = true;
     oldMap?.dispose();
 
-    // Bake lightweight PBR environment reflections from active map sky
-    const envScene = new THREE.Scene();
-    const envGeo = new THREE.SphereGeometry(20, 20, 12);
-    const envMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
-    envScene.add(new THREE.Mesh(envGeo, envMat));
-    const nextEnv = this.pmrem.fromScene(envScene, 0.02);
-    this.envRT?.dispose();
-    this.envRT = nextEnv;
-    this.scene.environment = nextEnv.texture;
-    envGeo.dispose();
-    envMat.dispose();
+    // Bake lightweight PBR environment reflections from active map sky (disabled on low tier)
+    if (this.qualityTier !== 'low') {
+      const envScene = new THREE.Scene();
+      const envGeo = new THREE.SphereGeometry(20, 20, 12);
+      const envMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
+      envScene.add(new THREE.Mesh(envGeo, envMat));
+      const nextEnv = this.pmrem.fromScene(envScene, 0.02);
+      this.envRT?.dispose();
+      this.envRT = nextEnv;
+      this.scene.environment = nextEnv.texture;
+      envGeo.dispose();
+      envMat.dispose();
+    } else {
+      this.scene.environment = null;
+    }
 
     this.hemiLight.color.setHex(a.hemiSky);
     this.hemiLight.groundColor.setHex(a.hemiGround);
-    this.hemiLight.intensity = a.hemiIntensity;
+    this.hemiLight.intensity =
+      this.qualityTier === 'high'
+        ? a.hemiIntensity
+        : this.qualityTier === 'balanced'
+          ? a.hemiIntensity + 0.16
+          : a.hemiIntensity + 0.34;
 
     this.sunLight.color.setHex(a.sunColor);
     this.sunLight.intensity = a.sunIntensity;
@@ -699,6 +845,7 @@ export class RivalsGame {
     this.arena = buildMap(id);
     this.scene.add(this.arena.group);
     this.applyAtmosphere(this.arena);
+    this.applyQualityTier(this.qualityTier);
 
     this.player.setArena(this.arena);
     this.bot.setArena(this.arena);
@@ -1573,6 +1720,7 @@ export class RivalsGame {
     const h = window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.setSize(w, h);
   };
 
@@ -1795,6 +1943,26 @@ export class RivalsGame {
         this.remotePlayer.update(dt);
       } else {
         this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);
+      }
+    }
+
+    // Adaptive quality step-down for mobile devices struggling below 42 / 34 FPS
+    if (this.isTouchHardware && this.phase === 'playing' && this.isLocked && rawDt > 0 && rawDt < 0.25) {
+      if (this.perfWarmupTimer > 0) {
+        this.perfWarmupTimer -= rawDt;
+      } else if (this.qualityTier !== 'low') {
+        this.perfSampleFrames += 1;
+        this.perfSampleTime += rawDt;
+        if (this.perfSampleTime >= 1.5) {
+          const avgFps = this.perfSampleFrames / this.perfSampleTime;
+          this.perfSampleFrames = 0;
+          this.perfSampleTime = 0;
+          if (this.qualityTier === 'high' && avgFps < 42) {
+            this.applyQualityTier('balanced');
+          } else if (this.qualityTier === 'balanced' && avgFps < 34) {
+            this.applyQualityTier('low');
+          }
+        }
       }
     }
 
