@@ -327,13 +327,13 @@ export class PlayerController {
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
 
-    // Trigger Rivals-style Slide when pressing crouch while sprinting/moving fast on ground
+    // Trigger Rivals-style Slide whenever pressing crouch with any movement input on ground
+    // (works sideways with A/D, with any weapon speed multiplier, and with or without Shift!)
     if (
       this.crouchPressedThisFrame &&
       this.grounded &&
       !this.sliding &&
       this.slideCooldown <= 0 &&
-      (wantsSprint || horizSpeed > WALK_SPEED * 0.9) &&
       hasMoveInput
     ) {
       this.sliding = true;

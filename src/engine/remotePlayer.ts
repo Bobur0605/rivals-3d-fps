@@ -105,9 +105,9 @@ export class RemotePlayer {
     visor.position.set(0, 0.32, 0.31);
     this.headGroup.add(visor);
 
-    // Legs
+    // Legs (character faces +Z, so +X is left and -X is right)
     this.leftLeg = new THREE.Group();
-    this.leftLeg.position.set(-0.24, 0.78, 0);
+    this.leftLeg.position.set(0.24, 0.78, 0);
     this.group.add(this.leftLeg);
     const lLeg = addPart(
       new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.78, 0.42), mkMat(0x334155)),
@@ -117,7 +117,7 @@ export class RemotePlayer {
     lLeg.position.set(0, -0.39, 0);
 
     this.rightLeg = new THREE.Group();
-    this.rightLeg.position.set(0.24, 0.78, 0);
+    this.rightLeg.position.set(-0.24, 0.78, 0);
     this.group.add(this.rightLeg);
     const rLeg = addPart(
       new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.78, 0.42), mkMat(0x334155)),
@@ -126,9 +126,9 @@ export class RemotePlayer {
     );
     rLeg.position.set(0, -0.39, 0);
 
-    // Arms
+    // Arms (character faces +Z, so right hand is -X and left hand is +X)
     this.leftArm = new THREE.Group();
-    this.leftArm.position.set(-0.68, 1.56, 0);
+    this.leftArm.position.set(0.68, 1.56, 0);
     this.torsoGroup.add(this.leftArm);
     const lArm = addPart(
       new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.78, 0.38), mkMat(0xbe123c)),
@@ -138,7 +138,7 @@ export class RemotePlayer {
     lArm.position.set(0, -0.34, 0);
 
     this.rightArm = new THREE.Group();
-    this.rightArm.position.set(0.68, 1.56, 0);
+    this.rightArm.position.set(-0.68, 1.56, 0);
     this.rightArm.rotation.x = -Math.PI / 2 + 0.15;
     this.torsoGroup.add(this.rightArm);
     const rArm = addPart(

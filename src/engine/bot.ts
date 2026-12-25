@@ -132,9 +132,9 @@ export class RivalBot {
     visor.position.set(0, 0.32, 0.31);
     this.headGroup.add(visor);
 
-    // Legs
+    // Legs (character faces +Z, so +X is left and -X is right)
     this.leftLeg = new THREE.Group();
-    this.leftLeg.position.set(-0.24, 0.78, 0);
+    this.leftLeg.position.set(0.24, 0.78, 0);
     this.group.add(this.leftLeg);
     const lLegMesh = addPart(
       new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.78, 0.42), mkMat(0x334155)),
@@ -144,7 +144,7 @@ export class RivalBot {
     lLegMesh.position.set(0, -0.39, 0);
 
     this.rightLeg = new THREE.Group();
-    this.rightLeg.position.set(0.24, 0.78, 0);
+    this.rightLeg.position.set(-0.24, 0.78, 0);
     this.group.add(this.rightLeg);
     const rLegMesh = addPart(
       new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.78, 0.42), mkMat(0x334155)),
@@ -153,9 +153,9 @@ export class RivalBot {
     );
     rLegMesh.position.set(0, -0.39, 0);
 
-    // Arms + visible enemy rifle
+    // Arms + visible enemy rifle (character faces +Z, so right arm is -X and left arm is +X)
     this.leftArm = new THREE.Group();
-    this.leftArm.position.set(-0.68, 1.56, 0);
+    this.leftArm.position.set(0.68, 1.56, 0);
     this.group.add(this.leftArm);
     const lArmMesh = addPart(
       new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.78, 0.38), mkMat(0xb91c1c)),
@@ -165,7 +165,7 @@ export class RivalBot {
     lArmMesh.position.set(0, -0.34, 0);
 
     this.rightArm = new THREE.Group();
-    this.rightArm.position.set(0.68, 1.56, 0);
+    this.rightArm.position.set(-0.68, 1.56, 0);
     this.rightArm.rotation.x = -Math.PI / 2 + 0.15;
     this.group.add(this.rightArm);
     const rArmMesh = addPart(
@@ -463,9 +463,9 @@ export class RivalBot {
         this.fireCooldown = 0.2 / cfg.fireRateMult;
       }
 
-      // Compute muzzle world point
+      // Compute muzzle world point (matches right arm at -0.68 in +Z facing model space)
       this.muzzlePoint
-        .set(0.68, 1.42, 0.85)
+        .set(-0.68, 1.42, 0.85)
         .applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw)
         .add(this.position);
 
