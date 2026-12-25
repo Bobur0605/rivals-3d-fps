@@ -1,3 +1,4 @@
+import type { GyroMode } from './gyro';
 import { isValidMapId } from './maps';
 import type { MapId } from './types';
 import type { Difficulty } from './weapons/config';
@@ -6,7 +7,19 @@ export type LoadoutMode = 'all' | 'classic';
 export type PrimaryId = 'rifle' | 'shotgun' | 'sniper';
 export type TouchPref = 'auto' | 'on' | 'off';
 
-export type HudElementId = 'joy' | 'fire' | 'alt' | 'jump' | 'slide' | 'reload' | 'slots';
+export type HudElementId =
+  | 'joy'
+  | 'fire'
+  | 'alt'
+  | 'jump'
+  | 'slide'
+  | 'reload'
+  | 'slots'
+  | 'ammo'
+  | 'hp'
+  | 'scoreboard'
+  | 'fps'
+  | 'killfeed';
 
 export interface HudElementPos {
   /** Horizontal center position as % of viewport width (0..100) */
@@ -19,7 +32,20 @@ export interface HudElementPos {
 
 export type MobileHudLayout = Record<HudElementId, HudElementPos>;
 
-export const HUD_ELEMENT_IDS: HudElementId[] = ['joy', 'fire', 'alt', 'jump', 'slide', 'reload', 'slots'];
+export const HUD_ELEMENT_IDS: HudElementId[] = [
+  'joy',
+  'fire',
+  'alt',
+  'jump',
+  'slide',
+  'reload',
+  'slots',
+  'ammo',
+  'hp',
+  'scoreboard',
+  'fps',
+  'killfeed',
+];
 
 export const HUD_ELEMENT_LABELS: Record<HudElementId, string> = {
   joy: 'JOYSTICK',
@@ -29,6 +55,11 @@ export const HUD_ELEMENT_LABELS: Record<HudElementId, string> = {
   slide: 'SLIDE',
   reload: 'RELOAD',
   slots: 'QUROLLAR',
+  ammo: "O'Q / QUROL",
+  hp: 'HP BAR',
+  scoreboard: 'HISOB',
+  fps: 'FPS / PAUZA',
+  killfeed: 'KILL FEED',
 };
 
 export interface GameSettings {
@@ -45,7 +76,10 @@ export interface GameSettings {
   buttonSize: number; // 0.75 - 1.35 global button scale
   buttonOpacity: number; // 0.35 - 1.0 mobile controls opacity
   joySize: number; // 0.75 - 1.35 joystick scale
+  sprintRadius: number; // 0.45 - 0.90 auto-sprint ring threshold
   leftHanded: boolean;
+  gyroMode: GyroMode;
+  gyroSens: number; // 0.2 - 3.0 gyroscope aim multiplier
   hudLayout: MobileHudLayout;
 }
 
@@ -61,6 +95,11 @@ export function getDefaultHudLayout(leftHanded = false): MobileHudLayout {
     slide: { xPct: 76, yPct: 83, scale: 1.0 },
     reload: { xPct: 80, yPct: 44, scale: 1.0 },
     slots: { xPct: 48, yPct: 90, scale: 1.0 },
+    ammo: { xPct: 48, yPct: 79, scale: 1.0 },
+    hp: { xPct: 12, yPct: 92, scale: 1.0 },
+    scoreboard: { xPct: 50, yPct: 7, scale: 0.84 },
+    fps: { xPct: 90, yPct: 7, scale: 1.0 },
+    killfeed: { xPct: 88, yPct: 21, scale: 0.88 },
   };
   if (!leftHanded) return base;
   return {
@@ -71,6 +110,11 @@ export function getDefaultHudLayout(leftHanded = false): MobileHudLayout {
     slide: { xPct: 100 - base.slide.xPct, yPct: base.slide.yPct, scale: 1.0 },
     reload: { xPct: 100 - base.reload.xPct, yPct: base.reload.yPct, scale: 1.0 },
     slots: { xPct: 52, yPct: base.slots.yPct, scale: 1.0 },
+    ammo: { xPct: 52, yPct: base.ammo.yPct, scale: 1.0 },
+    hp: { xPct: base.hp.xPct, yPct: base.hp.yPct, scale: 1.0 },
+    scoreboard: { xPct: base.scoreboard.xPct, yPct: base.scoreboard.yPct, scale: base.scoreboard.scale },
+    fps: { xPct: base.fps.xPct, yPct: base.fps.yPct, scale: base.fps.scale },
+    killfeed: { xPct: base.killfeed.xPct, yPct: base.killfeed.yPct, scale: base.killfeed.scale },
   };
 }
 
@@ -82,12 +126,14 @@ export function cloneHudLayout(layout: MobileHudLayout): MobileHudLayout {
   return copy;
 }
 
+const MIRROR_ONLY_CONTROLS: HudElementId[] = ['joy', 'fire', 'alt', 'jump', 'slide', 'reload'];
+
 export function mirrorHudLayout(layout: MobileHudLayout): MobileHudLayout {
   const out = {} as MobileHudLayout;
   for (const id of HUD_ELEMENT_IDS) {
     const p = layout[id];
     out[id] = {
-      xPct: id === 'slots' ? p.xPct : clamp(100 - p.xPct, 6, 94),
+      xPct: MIRROR_ONLY_CONTROLS.includes(id) ? clamp(100 - p.xPct, 6, 94) : p.xPct,
       yPct: p.yPct,
       scale: p.scale,
     };
@@ -109,7 +155,10 @@ export const DEFAULT_SETTINGS: GameSettings = {
   buttonSize: 1.0,
   buttonOpacity: 0.85,
   joySize: 1.0,
+  sprintRadius: 0.72,
   leftHanded: false,
+  gyroMode: 'off',
+  gyroSens: 1.0,
   hudLayout: getDefaultHudLayout(false),
 };
 
@@ -128,11 +177,11 @@ function sanitizeHudLayout(raw: unknown, leftHanded: boolean): MobileHudLayout {
     out[id] = {
       xPct:
         item && typeof item.xPct === 'number' && Number.isFinite(item.xPct)
-          ? clamp(item.xPct, 5, 95)
+          ? clamp(item.xPct, 4, 96)
           : fb.xPct,
       yPct:
         item && typeof item.yPct === 'number' && Number.isFinite(item.yPct)
-          ? clamp(item.yPct, 12, 95)
+          ? clamp(item.yPct, 5, 95)
           : fb.yPct,
       scale:
         item && typeof item.scale === 'number' && Number.isFinite(item.scale)
@@ -192,8 +241,17 @@ export function loadSettings(): GameSettings {
     if (typeof parsed.joySize === 'number' && Number.isFinite(parsed.joySize)) {
       out.joySize = clamp(parsed.joySize, 0.75, 1.35);
     }
+    if (typeof parsed.sprintRadius === 'number' && Number.isFinite(parsed.sprintRadius)) {
+      out.sprintRadius = clamp(parsed.sprintRadius, 0.45, 0.9);
+    }
     if (typeof parsed.leftHanded === 'boolean') {
       out.leftHanded = parsed.leftHanded;
+    }
+    if (parsed.gyroMode === 'off' || parsed.gyroMode === 'ads' || parsed.gyroMode === 'always') {
+      out.gyroMode = parsed.gyroMode;
+    }
+    if (typeof parsed.gyroSens === 'number' && Number.isFinite(parsed.gyroSens)) {
+      out.gyroSens = clamp(parsed.gyroSens, 0.2, 3.0);
     }
     out.hudLayout = sanitizeHudLayout(parsed.hudLayout, out.leftHanded);
   } catch {

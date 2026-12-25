@@ -267,52 +267,93 @@ body {
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
 }
 
-/* Kill Feed */
+/* Upgraded Esports Kill / Knock Feed */
 .kill-feed {
   display: flex;
   flex-direction: column;
   gap: 6px;
   align-items: flex-end;
+  pointer-events: none;
 }
 
 .kf-item {
-  background: rgba(12, 18, 28, 0.84);
+  background: rgba(8, 13, 24, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-right: 3px solid var(--accent-yellow);
-  backdrop-filter: blur(8px);
-  border-radius: 8px;
+  border-left: 3px solid var(--accent-cyan);
+  backdrop-filter: blur(10px);
+  border-radius: 4px;
   padding: 5px 10px;
   font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  transform: skewX(-10deg);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4), 0 0 10px rgba(0, 229, 255, 0.12);
   animation: kfIn 0.2s ease-out;
+  white-space: nowrap;
+}
+
+.kf-item > * {
+  transform: skewX(10deg);
 }
 
 .kf-item.bot-kill {
-  border-right-color: var(--accent-red);
+  border-left-color: var(--accent-coral);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4), 0 0 10px rgba(255, 82, 82, 0.18);
+}
+
+.kf-item.is-hs {
+  border-color: rgba(255, 179, 0, 0.55);
+}
+
+.kf-weapon-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+.kf-weapon-wrap .w-slot-icon {
+  width: 28px;
+  height: 12px;
+  color: #ffffff;
 }
 
 .kf-weapon {
-  color: var(--accent-yellow);
-  background: rgba(255, 212, 59, 0.14);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 10px;
+  color: var(--accent-amber);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
 }
 
 .kf-you {
   color: var(--accent-cyan);
+  font-weight: 900;
 }
 
 .kf-bot {
-  color: var(--accent-red);
+  color: var(--accent-coral);
+  font-weight: 900;
 }
 
 .kf-hs {
-  color: #fde047;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(255, 82, 82, 0.22);
+  border: 1px solid rgba(255, 179, 0, 0.72);
+  color: #ffe066;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  box-shadow: 0 0 8px rgba(255, 179, 0, 0.35);
 }
 
 @keyframes kfIn {
@@ -1297,9 +1338,14 @@ kbd {
 
 .touch-layer.editing .touch-joy-base,
 .touch-layer.editing .t-btn,
-body.hud-editing .weapon-slots {
+body.hud-editing .weapon-slots,
+body.hud-editing .ammo-card,
+body.hud-editing .hp-card,
+body.hud-editing .scoreboard,
+body.hud-editing .hud-top-actions,
+body.hud-editing .kill-feed {
   pointer-events: auto !important;
-  outline: 2px dashed rgba(34, 211, 238, 0.85);
+  outline: 2px dashed rgba(0, 229, 255, 0.85);
   outline-offset: 4px;
   opacity: 1 !important;
   cursor: grab;
@@ -1309,12 +1355,33 @@ body.hud-editing .hud {
   pointer-events: none;
 }
 
-body.hud-editing .hud-top,
-body.hud-editing .hud-left,
-body.hud-editing .hud-right,
 body.hud-editing .crosshair,
 body.hud-editing .hitmarker {
-  opacity: 0.25;
+  opacity: 0.22;
+}
+
+body.hud-editing .kill-feed {
+  min-width: 140px;
+  min-height: 36px;
+  position: fixed;
+  z-index: 19;
+  background: rgba(8, 13, 24, 0.45);
+  border-radius: 6px;
+  align-items: center;
+  justify-content: center;
+}
+
+body.hud-editing .kill-feed:empty::after {
+  content: 'KILL FEED';
+  font-size: 10px;
+  font-weight: 900;
+  color: rgba(248, 250, 252, 0.72);
+  letter-spacing: 0.08em;
+}
+
+body.hud-editing .hud-top-actions {
+  position: fixed;
+  z-index: 19;
 }
 
 body.hud-editing .weapon-slots {
@@ -1493,27 +1560,104 @@ body.hud-editing .weapon-slots {
   color: var(--accent-cyan);
 }
 
-/* Touch HUD adjustments (esports layout: clean top-left, HP bottom-left, ammo above dock) */
-body.touch-active .controls-bar,
-body.touch-active .hud-state-wrap {
-  display: none !important;
+/* Settings sub-tabs for clean organization */
+.settings-subnav {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  background: rgba(2, 6, 23, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 4px;
+  margin-bottom: 10px;
 }
 
-body.touch-active .hud-top-left {
+.s-subtab {
+  border: none;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.7);
+  border-radius: 7px;
+  padding: 7px 6px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.s-subtab.active {
+  background: rgba(0, 229, 255, 0.2);
+  color: var(--accent-cyan);
+  border: 1px solid rgba(0, 229, 255, 0.45);
+}
+
+.settings-subpane {
+  display: none;
+}
+
+.settings-subpane.active {
+  display: block;
+}
+
+.setting-touch-row.no-top {
+  padding-top: 0;
+  border-top: none;
+}
+
+.gyro-status {
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(248, 250, 252, 0.68);
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.22);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.gyro-status.ok {
+  color: var(--accent-emerald);
+  background: rgba(0, 230, 118, 0.1);
+  border-color: rgba(0, 230, 118, 0.35);
+}
+
+.gyro-status.err {
+  color: #fecaca;
+  background: rgba(255, 82, 82, 0.12);
+  border-color: rgba(255, 82, 82, 0.35);
+}
+
+/* Touch HUD elements placed cleanly via TouchController layout percentages */
+body.touch-active .hud-top-actions,
+body.touch-active .kill-feed,
+body.touch-active .scoreboard,
+body.touch-active .hp-card,
+body.touch-active .ammo-card,
+body.touch-active .weapon-slots {
+  position: fixed;
+  z-index: 18;
+  margin: 0;
+}
+
+body.touch-active .controls-bar,
+body.touch-active .hud-state-wrap,
+body.touch-active .hud-top-left,
+body.touch-active .radar-canvas,
+body.touch-active .dash-hint {
   display: none !important;
 }
 
 body.touch-active .hud-top {
+  inset: 0;
+}
+
+body.touch-active .hud-ping {
+  position: fixed;
   top: max(8px, env(safe-area-inset-top));
   left: max(12px, env(safe-area-inset-left));
-  right: max(12px, env(safe-area-inset-right));
-  justify-content: flex-end;
 }
 
 body.touch-active .weapon-slots {
   display: flex !important;
-  position: fixed;
-  z-index: 18;
   pointer-events: auto;
   gap: 4px;
   max-width: min(92vw, 400px);
@@ -1538,21 +1682,12 @@ body.touch-active .w-slot-icon {
 }
 
 body.touch-active .scoreboard {
-  position: fixed;
-  top: max(8px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%) skewX(-12deg) scale(0.84);
-  transform-origin: top center;
+  transform-origin: center;
 }
 
-/* Segmented emerald HP bar cleanly tucked in bottom-left corner */
 body.touch-active .hp-card {
   min-width: 156px;
   padding: 5px 10px 6px;
-  position: fixed;
-  bottom: max(10px, env(safe-area-inset-bottom));
-  left: max(14px, env(safe-area-inset-left));
-  top: auto;
 }
 
 body.touch-active .hp-value {
@@ -1563,12 +1698,7 @@ body.touch-active .hp-track {
   height: 8px;
 }
 
-/* Integrated compact ammo readout floating cleanly RIGHT ABOVE weapon dock */
 body.touch-active .ammo-card {
-  position: fixed;
-  left: var(--slots-x, 48%);
-  top: calc(var(--slots-y, 90%) - 40px);
-  transform: translateX(-50%) skewX(-12deg);
   min-width: 0;
   padding: 3px 12px;
   display: inline-flex;
@@ -1577,8 +1707,7 @@ body.touch-active .ammo-card {
   border-radius: 3px;
   border: 1px solid rgba(255, 179, 0, 0.45);
   border-left: 2px solid var(--accent-cyan);
-  background: rgba(8, 13, 24, 0.8);
-  z-index: 18;
+  background: rgba(8, 13, 24, 0.82);
   white-space: nowrap;
 }
 
@@ -1612,18 +1741,8 @@ body.touch-active .reload-track {
   border-radius: 0;
 }
 
-body.touch-active .dash-hint {
-  display: none !important;
-}
-
-body.touch-active .radar-canvas {
-  display: none;
-}
-
 body.touch-active .kill-feed {
-  margin-top: 8px;
-  transform: scale(0.86);
-  transform-origin: top right;
+  transform-origin: center;
 }
 
 @media (max-width: 740px) {

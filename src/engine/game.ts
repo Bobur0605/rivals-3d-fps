@@ -3,6 +3,7 @@ import { buildMap, isValidMapId, MAP_NAMES } from './maps';
 import { SoundEngine } from './audio';
 import { RivalBot } from './bot';
 import { EffectsManager } from './effects';
+import { GyroController, type GyroMode } from './gyro';
 import { NetClient, type ServerMsg } from './net';
 import { PlayerController } from './player';
 import { MiniRadar } from './radar';
@@ -116,9 +117,12 @@ export interface GameHudRefs {
   fovValue: HTMLElement;
   resetSettingsBtn: HTMLButtonElement;
   pauseBtn: HTMLButtonElement;
+  settingsSubnav: HTMLElement;
   touchModeToggle: HTMLElement;
   touchSensSlider: HTMLInputElement;
   touchSensValue: HTMLElement;
+  sprintRadiusSlider: HTMLInputElement;
+  sprintRadiusValue: HTMLElement;
   btnSizeSlider: HTMLInputElement;
   btnSizeValue: HTMLElement;
   joySizeSlider: HTMLInputElement;
@@ -127,6 +131,10 @@ export interface GameHudRefs {
   btnOpacityValue: HTMLElement;
   leftHandBtn: HTMLButtonElement;
   openHudEditorBtn: HTMLButtonElement;
+  gyroModeToggle: HTMLElement;
+  gyroSensSlider: HTMLInputElement;
+  gyroSensValue: HTMLElement;
+  gyroStatus: HTMLElement;
   touch: TouchRefs;
 }
 
@@ -148,15 +156,23 @@ export class RivalsGame {
   private readonly weapons: WeaponManager;
   private readonly radar: MiniRadar;
   private readonly touch: TouchController;
+  private readonly gyro: GyroController;
   private readonly refs: GameHudRefs;
   private isTouchHardware = detectTouchDevice();
   private touchPref: TouchPref = 'auto';
   private touchLookSens = 1.0;
+  private sprintRadius = 0.72;
   private buttonSize = 1.0;
   private buttonOpacity = 0.85;
   private joySize = 1.0;
   private leftHanded = false;
+  private gyroMode: GyroMode = 'off';
+  private gyroSens = 1.0;
   private hudLayout: MobileHudLayout = getDefaultHudLayout(false);
+  private lastKillShotDir = new THREE.Vector3();
+  private hasLastKillShotDir = false;
+  private lastKillSourcePos = new THREE.Vector3();
+  private hasLastKillSourcePos = false;
 
   private readonly slotEls = {} as Record<WeaponId, { root: HTMLElement; ammo: HTMLElement; key: HTMLElement }>;
 
@@ -345,6 +361,15 @@ export class RivalsGame {
       },
     });
 
+    this.gyro = new GyroController(
+      (dx, dy) => this.player.applyLookDelta(dx, dy),
+      () =>
+        this.isLocked &&
+        !this.player.dead &&
+        this.phase === 'playing' &&
+        (this.gyroMode === 'always' || (this.gyroMode === 'ads' && this.player.sensScale < 0.99))
+    );
+
     this.buildWeaponSlotsHud();
     this.loadSettings();
     this.applyLoadout();
@@ -465,13 +490,18 @@ export class RivalsGame {
     this.bot.difficulty = s.difficulty;
     this.touchPref = s.touchMode;
     this.touchLookSens = s.touchLookSens;
+    this.sprintRadius = s.sprintRadius;
     this.buttonSize = s.buttonSize;
     this.buttonOpacity = s.buttonOpacity;
     this.joySize = s.joySize;
     this.leftHanded = s.leftHanded;
+    this.gyroMode = s.gyroMode;
+    this.gyroSens = s.gyroSens;
     this.hudLayout = cloneHudLayout(s.hudLayout);
     this.syncTouchModeButtons();
     this.syncMobileControlsUI();
+    this.syncGyroUI();
+    if (this.gyroMode !== 'off') this.gyro.start();
     this.syncDifficultyButtons();
     if (s.mapId !== this.currentMapId) {
       this.switchMap(s.mapId, false);
@@ -494,10 +524,13 @@ export class RivalsGame {
       difficulty: this.bot.difficulty,
       touchMode: this.touchPref,
       touchLookSens: this.touchLookSens,
+      sprintRadius: this.sprintRadius,
       buttonSize: this.buttonSize,
       buttonOpacity: this.buttonOpacity,
       joySize: this.joySize,
       leftHanded: this.leftHanded,
+      gyroMode: this.gyroMode,
+      gyroSens: this.gyroSens,
       hudLayout: this.hudLayout,
     });
   }
@@ -505,6 +538,8 @@ export class RivalsGame {
   private syncMobileControlsUI(): void {
     this.refs.touchSensSlider.value = this.touchLookSens.toFixed(2);
     this.refs.touchSensValue.textContent = `${this.touchLookSens.toFixed(2)}x`;
+    this.refs.sprintRadiusSlider.value = this.sprintRadius.toFixed(2);
+    this.refs.sprintRadiusValue.textContent = `${Math.round(this.sprintRadius * 100)}%`;
     this.refs.btnSizeSlider.value = this.buttonSize.toFixed(2);
     this.refs.btnSizeValue.textContent = `${Math.round(this.buttonSize * 100)}%`;
     this.refs.joySizeSlider.value = this.joySize.toFixed(2);
@@ -518,8 +553,19 @@ export class RivalsGame {
       buttonSize: this.buttonSize,
       buttonOpacity: this.buttonOpacity,
       joySize: this.joySize,
+      sprintRadius: this.sprintRadius,
       leftHanded: this.leftHanded,
       lookSensMult: this.touchLookSens,
+    });
+  }
+
+  private syncGyroUI(): void {
+    this.gyro.mode = this.gyroMode;
+    this.gyro.sensitivity = this.gyroSens;
+    this.refs.gyroSensSlider.value = this.gyroSens.toFixed(2);
+    this.refs.gyroSensValue.textContent = `${this.gyroSens.toFixed(2)}x`;
+    this.refs.gyroModeToggle.querySelectorAll<HTMLButtonElement>('.tm-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.gmMode === this.gyroMode);
     });
   }
 
@@ -527,13 +573,14 @@ export class RivalsGame {
     this.refs.overlay.classList.add('hidden');
     this.refs.hud.classList.remove('hidden');
     this.refs.worldUi.classList.add('hidden');
-    this.refs.pauseBtn.classList.add('hidden');
+    this.refs.pauseBtn.classList.remove('hidden');
     document.body.classList.add('touch-active');
     this.touch.configure({
       layout: this.hudLayout,
       buttonSize: this.buttonSize,
       buttonOpacity: this.buttonOpacity,
       joySize: this.joySize,
+      sprintRadius: this.sprintRadius,
       leftHanded: this.leftHanded,
       lookSensMult: this.touchLookSens,
     });
@@ -543,12 +590,7 @@ export class RivalsGame {
   private closeHudEditorBackToMenu(): void {
     this.touch.setVisible(false);
     document.body.classList.remove('touch-active');
-    this.refs.weaponSlots.style.left = '';
-    this.refs.weaponSlots.style.top = '';
-    this.refs.weaponSlots.style.right = '';
-    this.refs.weaponSlots.style.bottom = '';
-    this.refs.weaponSlots.style.transform = '';
-    this.refs.weaponSlots.style.removeProperty('--touch-opacity');
+    this.touch.clearHudElementStyles();
     this.refs.hud.classList.add('hidden');
     this.refs.worldUi.classList.add('hidden');
     this.refs.overlay.classList.remove('hidden');
@@ -660,6 +702,20 @@ export class RivalsGame {
       });
     });
 
+    // Settings sub-tabs (UMUMIY | MOBIL | GIROSKOP)
+    this.refs.settingsSubnav.querySelectorAll<HTMLButtonElement>('.s-subtab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sub = btn.dataset.sub;
+        if (!sub) return;
+        this.refs.settingsSubnav.querySelectorAll<HTMLButtonElement>('.s-subtab').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        this.refs.overlay.querySelectorAll<HTMLElement>('.settings-subpane').forEach((pane) => {
+          pane.classList.toggle('active', pane.dataset.subpane === sub);
+        });
+      });
+    });
+
     // Settings sliders
     this.refs.sensSlider.addEventListener('input', () => {
       this.applySensitivity(Number(this.refs.sensSlider.value));
@@ -684,13 +740,18 @@ export class RivalsGame {
       this.applyFov(DEFAULT_SETTINGS.fov);
       this.touchPref = DEFAULT_SETTINGS.touchMode;
       this.touchLookSens = DEFAULT_SETTINGS.touchLookSens;
+      this.sprintRadius = DEFAULT_SETTINGS.sprintRadius;
       this.buttonSize = DEFAULT_SETTINGS.buttonSize;
       this.buttonOpacity = DEFAULT_SETTINGS.buttonOpacity;
       this.joySize = DEFAULT_SETTINGS.joySize;
       this.leftHanded = DEFAULT_SETTINGS.leftHanded;
+      this.gyroMode = DEFAULT_SETTINGS.gyroMode;
+      this.gyroSens = DEFAULT_SETTINGS.gyroSens;
       this.hudLayout = getDefaultHudLayout(false);
       this.syncTouchModeButtons();
       this.syncMobileControlsUI();
+      this.syncGyroUI();
+      this.gyro.stop();
       this.saveSettings();
     });
 
@@ -698,6 +759,51 @@ export class RivalsGame {
       this.touchLookSens = Number(this.refs.touchSensSlider.value);
       this.syncMobileControlsUI();
       this.saveSettings();
+    });
+    this.refs.sprintRadiusSlider.addEventListener('input', () => {
+      this.sprintRadius = Number(this.refs.sprintRadiusSlider.value);
+      this.syncMobileControlsUI();
+      this.saveSettings();
+    });
+    this.refs.gyroSensSlider.addEventListener('input', () => {
+      this.gyroSens = Number(this.refs.gyroSensSlider.value);
+      this.syncGyroUI();
+      this.saveSettings();
+    });
+    this.refs.gyroModeToggle.querySelectorAll<HTMLButtonElement>('.tm-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const mode = btn.dataset.gmMode as GyroMode | undefined;
+        if (mode !== 'off' && mode !== 'ads' && mode !== 'always') return;
+        if (mode === 'off') {
+          this.gyroMode = 'off';
+          this.gyro.stop();
+          this.refs.gyroStatus.className = 'gyro-status';
+          this.refs.gyroStatus.textContent = "Giroskop o'chirildi.";
+          this.syncGyroUI();
+          this.saveSettings();
+          return;
+        }
+        const perm = await this.gyro.ensurePermission();
+        if (perm === 'granted') {
+          this.gyroMode = mode;
+          this.gyro.start();
+          this.refs.gyroStatus.className = 'gyro-status ok';
+          this.refs.gyroStatus.textContent =
+            mode === 'ads'
+              ? 'Giroskop yoqildi (faqat Scope ochilganda ishlaydi).'
+              : 'Giroskop doimiy rejimda yoqildi!';
+        } else if (perm === 'denied') {
+          this.gyroMode = 'off';
+          this.refs.gyroStatus.className = 'gyro-status err';
+          this.refs.gyroStatus.textContent = "Giroskop ruxsati berilmadi. Brauzer sozlamalarini tekshiring.";
+        } else {
+          this.gyroMode = 'off';
+          this.refs.gyroStatus.className = 'gyro-status err';
+          this.refs.gyroStatus.textContent = 'Bu qurilmada giroskop sensori topilmadi.';
+        }
+        this.syncGyroUI();
+        this.saveSettings();
+      });
     });
     this.refs.btnSizeSlider.addEventListener('input', () => {
       this.buttonSize = Number(this.refs.btnSizeSlider.value);
@@ -1022,7 +1128,12 @@ export class RivalsGame {
       this.audio.playPlayerHurt();
       this.updateHpHud();
       if (msg.fromPos) {
-        this.showDamageDirection(new THREE.Vector3(msg.fromPos[0], msg.fromPos[1], msg.fromPos[2]));
+        const src = new THREE.Vector3(msg.fromPos[0], msg.fromPos[1], msg.fromPos[2]);
+        this.lastKillSourcePos.copy(src);
+        this.hasLastKillSourcePos = true;
+        this.lastKillShotDir.subVectors(this.player.position, src).normalize();
+        this.hasLastKillShotDir = true;
+        this.showDamageDirection(src);
       }
       return;
     }
@@ -1042,17 +1153,22 @@ export class RivalsGame {
         this.remotePlayer.markDead();
       } else {
         this.weapons.setViewVisible(false);
-        this.player.startDeathFall(this.remotePlayer.position);
+        this.player.startDeathFall(
+          this.hasLastKillSourcePos ? this.lastKillSourcePos : this.remotePlayer.position,
+          this.hasLastKillShotDir ? this.lastKillShotDir : undefined,
+          msg.headshot
+        );
         this.refs.crosshair.classList.add('hidden');
         this.refs.scopeOverlay.classList.add('hidden');
       }
 
+      const detail = msg.headshot ? `${msg.weapon} • HEADSHOT` : msg.weapon;
       if (msg.matchOver) {
         this.phase = 'match_end';
-        this.phaseTimer = 2.4;
+        this.phaseTimer = 2.6;
         this.showBanner(
           playerWon ? "G'ALABA!" : "MAG'LUBIYAT",
-          `${this.playerScore} - ${this.botScore}`,
+          `${this.playerScore} - ${this.botScore} • ${detail}`,
           playerWon ? 'win' : 'lose'
         );
       } else {
@@ -1060,7 +1176,7 @@ export class RivalsGame {
         this.phaseTimer = 2.8;
         this.showBanner(
           playerWon ? 'RAUND SIZNIKI!' : `${this.opponentName} YUTDI`,
-          `${this.playerScore} - ${this.botScore}`,
+          `${detail} • ${this.playerScore} - ${this.botScore}`,
           playerWon ? 'win' : 'lose'
         );
       }
@@ -1094,21 +1210,34 @@ export class RivalsGame {
       this.refs.hud.classList.remove('hidden');
       this.refs.worldUi.classList.remove('hidden');
       this.activateTouchUi();
+      // Auto-enter fullscreen + lock to landscape orientation on Android Chrome/Edge
       try {
-        const res = document.documentElement.requestFullscreen?.();
-        if (res && typeof res.catch === 'function') res.catch(() => {});
+        const docEl = document.documentElement as HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+        };
+        const fsPromise = docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.();
+        const lockLandscape = () => {
+          try {
+            const orient = screen.orientation as ScreenOrientation & {
+              lock?: (mode: string) => Promise<void>;
+            };
+            orient?.lock?.('landscape')?.catch(() => {});
+          } catch {
+            // Orientation lock unsupported (e.g., iOS Safari)
+          }
+        };
+        if (fsPromise && typeof (fsPromise as Promise<void>).then === 'function') {
+          (fsPromise as Promise<void>).then(lockLandscape).catch(lockLandscape);
+        } else {
+          lockLandscape();
+        }
       } catch {
         // Ignore fullscreen errors on iOS / embedded WebViews
       }
     } else {
       document.body.classList.remove('touch-active');
       this.touch.setVisible(false);
-      this.refs.weaponSlots.style.left = '';
-      this.refs.weaponSlots.style.top = '';
-      this.refs.weaponSlots.style.right = '';
-      this.refs.weaponSlots.style.bottom = '';
-      this.refs.weaponSlots.style.transform = '';
-      this.refs.weaponSlots.style.removeProperty('--touch-opacity');
+      this.touch.clearHudElementStyles();
       this.refs.pauseBtn.classList.add('hidden');
       try {
         this.renderer.domElement.requestPointerLock();
@@ -1176,6 +1305,8 @@ export class RivalsGame {
 
   private startRound(): void {
     this.playerHp = this.playerMaxHp;
+    this.hasLastKillShotDir = false;
+    this.hasLastKillSourcePos = false;
     this.player.respawn(this.arena.playerSpawn);
     this.bot.reset(this.arena.botSpawn);
     this.weapons.resetForRound();
@@ -1234,7 +1365,12 @@ export class RivalsGame {
     this.refs.damageDir.style.opacity = '1';
   }
 
-  private damagePlayer(amount: number, headshot = false, sourcePos?: THREE.Vector3): void {
+  private damagePlayer(
+    amount: number,
+    headshot = false,
+    sourcePos?: THREE.Vector3,
+    shotDir?: THREE.Vector3
+  ): void {
     if (this.phase !== 'playing' || amount <= 0) return;
     this.playerHp = Math.max(0, this.playerHp - amount);
     this.damageFlashTimer = headshot ? 0.42 : 0.3;
@@ -1243,30 +1379,55 @@ export class RivalsGame {
     this.updateHpHud();
 
     if (sourcePos) {
+      this.lastKillSourcePos.copy(sourcePos);
+      this.hasLastKillSourcePos = true;
       this.showDamageDirection(sourcePos);
+    }
+    if (shotDir) {
+      this.lastKillShotDir.copy(shotDir);
+      this.hasLastKillShotDir = true;
+    } else if (sourcePos) {
+      this.lastKillShotDir.subVectors(this.player.position, sourcePos).normalize();
+      this.hasLastKillShotDir = true;
     }
 
     if (this.playerHp <= 0) {
-      this.lastKillWeapon = 'RIFLE';
+      this.lastKillWeapon = sourcePos ? 'RIFLE' : 'GRENADE';
       this.lastKillHeadshot = headshot;
       this.endRound(false);
     }
   }
 
+  private resolveWeaponIconId(weaponName: string): WeaponId {
+    const upper = weaponName.toUpperCase();
+    if (upper.includes('SHOTGUN')) return 'shotgun';
+    if (upper.includes('SNIPER')) return 'sniper';
+    if (upper.includes('PISTOL')) return 'pistol';
+    if (upper.includes('KATANA')) return 'katana';
+    if (upper.includes('GRENADE')) return 'grenade';
+    return 'rifle';
+  }
+
   private pushKillFeed(playerWon: boolean, weaponName: string, headshot: boolean): void {
     const item = document.createElement('div');
-    item.className = playerWon ? 'kf-item' : 'kf-item bot-kill';
-    const hsTag = headshot ? '<span class="kf-hs">★</span>' : '';
+    item.className = `${playerWon ? 'kf-item' : 'kf-item bot-kill'}${headshot ? ' is-hs' : ''}`;
+    const wid = this.resolveWeaponIconId(weaponName);
+    const svgIcon = this.getWeaponSilhouetteSvg(wid);
+    const hsTag = headshot
+      ? '<span class="kf-hs"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/><path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15"/></svg>HEADSHOT</span>'
+      : '';
+    const opp = this.gameMode === 'online' ? this.opponentName : 'BOT';
+    const weaponBadge = `<span class="kf-weapon-wrap">${svgIcon}<span class="kf-weapon">${weaponName}</span></span>`;
     if (playerWon) {
-      item.innerHTML = `<span class="kf-you">SIZ</span><span class="kf-weapon">${weaponName}</span>${hsTag}<span class="kf-bot">BOT</span>`;
+      item.innerHTML = `<span class="kf-you">SIZ</span>${weaponBadge}${hsTag}<span class="kf-bot">${opp}</span>`;
     } else {
-      item.innerHTML = `<span class="kf-bot">BOT</span><span class="kf-weapon">${weaponName}</span>${hsTag}<span class="kf-you">SIZ</span>`;
+      item.innerHTML = `<span class="kf-bot">${opp}</span>${weaponBadge}${hsTag}<span class="kf-you">SIZ</span>`;
     }
     this.refs.killFeed.prepend(item);
     while (this.refs.killFeed.children.length > 4) {
       this.refs.killFeed.lastChild?.remove();
     }
-    setTimeout(() => item.remove(), 4200);
+    setTimeout(() => item.remove(), 4800);
   }
 
   private endRound(playerWon: boolean): void {
@@ -1280,25 +1441,33 @@ export class RivalsGame {
 
     if (!playerWon) {
       this.weapons.setViewVisible(false);
-      this.player.startDeathFall(this.bot.position);
+      this.player.startDeathFall(
+        this.hasLastKillSourcePos ? this.lastKillSourcePos : this.bot.position,
+        this.hasLastKillShotDir ? this.lastKillShotDir : undefined,
+        this.lastKillHeadshot
+      );
       this.refs.crosshair.classList.add('hidden');
       this.refs.scopeOverlay.classList.add('hidden');
     }
 
+    const detail = this.lastKillHeadshot
+      ? `${this.lastKillWeapon} • HEADSHOT`
+      : this.lastKillWeapon;
+
     if (this.playerScore >= TARGET_ROUNDS || this.botScore >= TARGET_ROUNDS) {
       this.phase = 'match_end';
-      this.phaseTimer = playerWon ? 2.2 : 2.8;
+      this.phaseTimer = playerWon ? 2.2 : 2.9;
       this.showBanner(
         playerWon ? "G'ALABA!" : "MAG'LUBIYAT",
-        `${this.playerScore} - ${this.botScore}`,
+        `${this.playerScore} - ${this.botScore} • ${detail}`,
         playerWon ? 'win' : 'lose'
       );
     } else {
       this.phase = 'round_end';
-      this.phaseTimer = playerWon ? 2.2 : 2.7;
+      this.phaseTimer = playerWon ? 2.2 : 2.9;
       this.showBanner(
         playerWon ? 'RAUND SIZNIKI!' : 'BOT YUTDI',
-        `${this.playerScore} - ${this.botScore}`,
+        `${detail} • ${this.playerScore} - ${this.botScore}`,
         playerWon ? 'win' : 'lose'
       );
     }
@@ -1543,7 +1712,8 @@ export class RivalsGame {
             0.11
           );
           if (botShot.hitPlayer) {
-            this.damagePlayer(botShot.damage, botShot.headshot, this.bot.position);
+            const shotDir = new THREE.Vector3().subVectors(botShot.to, botShot.from).normalize();
+            this.damagePlayer(botShot.damage, botShot.headshot, this.bot.position, shotDir);
           }
         }
       }
@@ -1688,6 +1858,7 @@ export class RivalsGame {
     this.detachPlayerInput();
     this.detachWeaponInput();
     this.touch.dispose();
+    this.gyro.dispose();
     this.net.disconnect();
     this.renderer.dispose();
   }

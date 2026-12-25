@@ -189,7 +189,11 @@ export class PlayerController {
     this.syncCamera();
   }
 
-  public startDeathFall(attackerPos?: THREE.Vector3): void {
+  public startDeathFall(
+    attackerPos?: THREE.Vector3,
+    shotDir?: THREE.Vector3,
+    headshot = false
+  ): void {
     if (this.dead) return;
     this.dead = true;
     this.deathTime = 0;
@@ -200,21 +204,25 @@ export class PlayerController {
     this.deathStartRoll = this.cameraRoll;
     this.sliding = false;
     this.bobOffset = 0;
-    this.fovOverride = 70;
+    this.fovOverride = 72;
     this.clearInputs();
 
-    // Small knockback drift away from attacker
-    if (attackerPos) {
+    // Launch camera along the killing bullet direction so player flies back before collapsing!
+    const launchSpeed = headshot ? 9.8 : 7.4;
+    if (shotDir && Math.hypot(shotDir.x, shotDir.z) > 0.01) {
+      this.deathDrift.set(shotDir.x, 0, shotDir.z).normalize().multiplyScalar(launchSpeed);
+    } else if (attackerPos) {
       this.deathDrift
         .set(this.position.x - attackerPos.x, 0, this.position.z - attackerPos.z)
         .normalize()
-        .multiplyScalar(2.6);
+        .multiplyScalar(launchSpeed);
     } else {
-      this.deathDrift.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)).multiplyScalar(1.8);
+      this.deathDrift.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)).multiplyScalar(launchSpeed * 0.7);
     }
-    this.velocity.x *= 0.25;
-    this.velocity.z *= 0.25;
-    this.velocity.y = Math.min(this.velocity.y, 1.8);
+    this.velocity.x = this.deathDrift.x;
+    this.velocity.z = this.deathDrift.z;
+    // Slight upward pop so the camera arcs naturally across a short distance before landing
+    this.velocity.y = headshot ? 5.2 : 4.2;
   }
 
   public addRecoil(pitchKick: number, yawKick: number): void {
@@ -607,43 +615,51 @@ export class PlayerController {
   private updateDeathFall(dt: number): void {
     this.deathTime += dt;
 
-    // Gentle body collapse drift + gravity if killed in mid-air
-    const driftDecay = Math.exp(-5.2 * dt);
+    // Dramatic flying knockback along killing bullet direction (with wall/ramp collisions!)
+    const driftDecay = Math.exp(-3.1 * dt);
     this.velocity.x = this.deathDrift.x;
     this.velocity.z = this.deathDrift.z;
     this.deathDrift.multiplyScalar(driftDecay);
-    this.velocity.y -= GRAVITY * dt;
+    this.velocity.y -= GRAVITY * 0.85 * dt;
     this.moveAndCollide(dt);
 
-    // Accelerating collapse toward the ground (~0.52s) with a subtle bounce/thud on impact
-    const fallDuration = 0.52;
+    // Collapse smoothly toward ground (~0.62s) with a realistic bounce/thud on impact
+    const fallDuration = 0.62;
     const t = Math.min(1, this.deathTime / fallDuration);
-    const easeIn = t * t * t;
+    const easeIn = t * t * (2.4 - 1.4 * t);
     const groundEye = 0.28;
 
     let bounce = 0;
     if (t >= 1) {
       if (!this.deathLanded) {
         this.deathLanded = true;
-        this.shakeIntensity = 0.36;
+        this.shakeIntensity = 0.42;
         this.onDeathLand?.();
       }
       const bt = this.deathTime - fallDuration;
-      bounce = Math.sin(Math.min(Math.PI * 2, bt * 15)) * Math.exp(-bt * 7.5) * 0.14;
+      bounce = Math.sin(Math.min(Math.PI * 2, bt * 15)) * Math.exp(-bt * 7.5) * 0.16;
     }
 
     this.currentEye = THREE.MathUtils.lerp(this.deathStartEye, groundEye, easeIn) + Math.abs(bounce);
 
     // Roll sideways onto floor with slight overshoot settle
     const targetRoll = this.deathRollDir * 1.18;
-    const rollOvershoot = t >= 1 ? Math.sin((this.deathTime - fallDuration) * 11) * Math.exp(-(this.deathTime - fallDuration) * 6.5) * 0.12 * this.deathRollDir : 0;
-    this.cameraRoll = THREE.MathUtils.lerp(this.deathStartRoll, targetRoll, Math.min(1, easeIn * 1.08)) + rollOvershoot;
+    const rollOvershoot =
+      t >= 1
+        ? Math.sin((this.deathTime - fallDuration) * 11) *
+          Math.exp(-(this.deathTime - fallDuration) * 6.5) *
+          0.14 *
+          this.deathRollDir
+        : 0;
+    this.cameraRoll =
+      THREE.MathUtils.lerp(this.deathStartRoll, targetRoll, Math.min(1, easeIn * 1.08)) +
+      rollOvershoot;
 
-    // Pitch slightly upward so the player sees the sky/opponent from the floor
-    this.pitch = THREE.MathUtils.lerp(this.deathStartPitch, 0.34, Math.min(1, easeIn));
+    // Pitch slightly upward so the player sees the sky/opponent from where they landed
+    this.pitch = THREE.MathUtils.lerp(this.deathStartPitch, 0.36, Math.min(1, easeIn));
 
-    // Smooth subtle FOV narrow
-    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, this.fovOverride ?? 70, 1 - Math.exp(-6 * dt));
+    // Smooth subtle FOV pull-back during knock launch
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, this.fovOverride ?? 72, 1 - Math.exp(-6 * dt));
     this.camera.updateProjectionMatrix();
 
     if (this.shakeIntensity > 0) {

@@ -1,6 +1,7 @@
 import {
   cloneHudLayout,
   getDefaultHudLayout,
+  HUD_ELEMENT_IDS,
   HUD_ELEMENT_LABELS,
   type HudElementId,
   type MobileHudLayout,
@@ -10,6 +11,7 @@ export interface TouchRefs {
   layer: HTMLElement;
   joyZone: HTMLElement;
   joyBase: HTMLElement;
+  joyWalkRing: HTMLElement;
   joyKnob: HTMLElement;
   lookZone: HTMLElement;
   fireBtn: HTMLElement;
@@ -18,6 +20,11 @@ export interface TouchRefs {
   slideBtn: HTMLElement;
   reloadBtn: HTMLElement;
   weaponSlots: HTMLElement;
+  ammoCard: HTMLElement;
+  hpCard: HTMLElement;
+  scoreboard: HTMLElement;
+  fpsGroup: HTMLElement;
+  killFeed: HTMLElement;
   // HUD editor overlay
   editorBar: HTMLElement;
   editorSelectedLabel: HTMLElement;
@@ -55,9 +62,12 @@ function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+const HUD_NODE_IDS: HudElementId[] = ['slots', 'ammo', 'hp', 'scoreboard', 'fps', 'killfeed'];
+
 /**
- * Multi-touch mobile controller with customizable drag-and-resize HUD editor,
- * floating joystick, drag-aim while shooting, and left/right-handed layout support.
+ * Multi-touch mobile controller with customizable drag-and-resize HUD editor
+ * supporting ALL on-screen HUD elements, configurable auto-sprint radius,
+ * fire-button camera isolation, and left/right-handed layout mirroring.
  */
 export class TouchController {
   public moveX = 0; // -1 left .. +1 right
@@ -77,6 +87,7 @@ export class TouchController {
   private buttonOpacity = 0.85;
   private savedOpacitySnapshot = 0.85;
   private joySize = 1.0;
+  private sprintRadius = 0.72;
   private leftHanded = false;
   private editing = false;
   private selectedId: HudElementId = 'fire';
@@ -90,9 +101,6 @@ export class TouchController {
   private lookLastY = 0;
 
   private firePointerId: number | null = null;
-  private fireLastX = 0;
-  private fireLastY = 0;
-
   private slidePointerId: number | null = null;
 
   // Drag state inside HUD editor
@@ -115,6 +123,7 @@ export class TouchController {
     buttonSize: number;
     buttonOpacity: number;
     joySize: number;
+    sprintRadius: number;
     leftHanded: boolean;
     lookSensMult: number;
   }): void {
@@ -122,6 +131,7 @@ export class TouchController {
     this.buttonSize = opts.buttonSize;
     this.buttonOpacity = opts.buttonOpacity;
     this.joySize = opts.joySize;
+    this.sprintRadius = clamp(opts.sprintRadius, 0.45, 0.9);
     this.leftHanded = opts.leftHanded;
     this.lookSensMult = opts.lookSensMult;
     this.applyLayout();
@@ -173,22 +183,22 @@ export class TouchController {
     this.refs.layer.classList.toggle('hidden', !visible);
     if (!visible) {
       this.resetAll();
-      this.clearWeaponSlotStyles();
+      this.clearHudElementStyles();
     } else {
       this.applyLayout();
     }
   }
 
-  private clearWeaponSlotStyles(): void {
-    const s = this.refs.weaponSlots.style;
-    s.left = '';
-    s.top = '';
-    s.right = '';
-    s.bottom = '';
-    s.transform = '';
-    s.removeProperty('--touch-opacity');
-    document.body.style.removeProperty('--slots-x');
-    document.body.style.removeProperty('--slots-y');
+  public clearHudElementStyles(): void {
+    for (const id of HUD_NODE_IDS) {
+      const s = this.getElementNode(id).style;
+      s.left = '';
+      s.top = '';
+      s.right = '';
+      s.bottom = '';
+      s.transform = '';
+      s.removeProperty('--touch-opacity');
+    }
   }
 
   public setAltLabel(label: string | null): void {
@@ -215,12 +225,21 @@ export class TouchController {
         return this.refs.reloadBtn;
       case 'slots':
         return this.refs.weaponSlots;
+      case 'ammo':
+        return this.refs.ammoCard;
+      case 'hp':
+        return this.refs.hpCard;
+      case 'scoreboard':
+        return this.refs.scoreboard;
+      case 'fps':
+        return this.refs.fpsGroup;
+      case 'killfeed':
+        return this.refs.killFeed;
     }
   }
 
   private clearSelectionHighlight(): void {
-    const ids: HudElementId[] = ['joy', 'fire', 'alt', 'jump', 'slide', 'reload', 'slots'];
-    for (const id of ids) {
+    for (const id of HUD_ELEMENT_IDS) {
       this.getElementNode(id).classList.remove('hud-selected');
     }
   }
@@ -236,34 +255,47 @@ export class TouchController {
   }
 
   public applyLayout(): void {
-    // Flip active touch split zones for left-handed / right-handed play
     this.refs.layer.classList.toggle('left-handed', this.leftHanded);
     this.refs.layer.style.setProperty('--touch-opacity', this.buttonOpacity.toFixed(2));
     this.refs.weaponSlots.style.setProperty('--touch-opacity', this.buttonOpacity.toFixed(2));
 
-    const ids: HudElementId[] = ['joy', 'fire', 'alt', 'jump', 'slide', 'reload', 'slots'];
+    // Match the visual inner cyan walk ring exactly to the configured sprintRadius threshold!
+    const walkDiam = Math.round(this.sprintRadius * 2 * this.baseJoyRadius);
+    this.refs.joyWalkRing.style.width = `${walkDiam}px`;
+    this.refs.joyWalkRing.style.height = `${walkDiam}px`;
+
     const touchShowing = this.editing || !this.refs.layer.classList.contains('hidden');
-    for (const id of ids) {
-      if (id === 'slots' && !touchShowing) {
-        this.clearWeaponSlotStyles();
+    for (const id of HUD_ELEMENT_IDS) {
+      const isSharedHud = HUD_NODE_IDS.includes(id);
+      if (isSharedHud && !touchShowing) {
+        const s = this.getElementNode(id).style;
+        s.left = '';
+        s.top = '';
+        s.right = '';
+        s.bottom = '';
+        s.transform = '';
+        s.removeProperty('--touch-opacity');
         continue;
       }
+
       const el = this.getElementNode(id);
       const pos = this.layout[id];
-      const baseScale = id === 'joy' ? this.joySize : id === 'slots' ? 1.0 : this.buttonSize;
+      const baseScale =
+        id === 'joy' ? this.joySize : isSharedHud ? 1.0 : this.buttonSize;
       const finalScale = baseScale * pos.scale;
 
       el.style.left = `${pos.xPct}%`;
       el.style.top = `${pos.yPct}%`;
       el.style.right = 'auto';
       el.style.bottom = 'auto';
-      el.style.transform = `translate(-50%, -50%) scale(${finalScale.toFixed(3)})`;
+      if (id === 'scoreboard' || id === 'ammo') {
+        el.style.transform = `translate(-50%, -50%) skewX(-12deg) scale(${finalScale.toFixed(3)})`;
+      } else {
+        el.style.transform = `translate(-50%, -50%) scale(${finalScale.toFixed(3)})`;
+      }
 
       if (id === 'joy') {
         this.activeJoyRadius = this.baseJoyRadius * finalScale;
-      } else if (id === 'slots') {
-        document.body.style.setProperty('--slots-x', `${pos.xPct}%`);
-        document.body.style.setProperty('--slots-y', `${pos.yPct}%`);
       }
     }
   }
@@ -302,8 +334,8 @@ export class TouchController {
       this.selectElement(id);
       this.dragPointerId = pe.pointerId;
       this.dragId = id;
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
       const curX = (this.layout[id].xPct / 100) * w;
       const curY = (this.layout[id].yPct / 100) * h;
       this.dragOffsetX = curX - pe.clientX;
@@ -322,9 +354,8 @@ export class TouchController {
       { passive: false }
     );
 
-    // Editor drag bindings for all customizable HUD controls
-    const ids: HudElementId[] = ['joy', 'fire', 'alt', 'jump', 'slide', 'reload', 'slots'];
-    for (const id of ids) {
+    // Editor drag bindings for ALL 12 customizable HUD elements
+    for (const id of HUD_ELEMENT_IDS) {
       this.bindEditorDraggable(id);
     }
 
@@ -355,7 +386,7 @@ export class TouchController {
     this.on(this.refs.editorSaveBtn, 'click', () => this.exitEditor(true));
     this.on(this.refs.editorCancelBtn, 'click', () => this.exitEditor(false));
 
-    // === Left/Right Movement Joystick (floating on touch, anchored at custom layout pos) ===
+    // === Movement Joystick (floating on touch, returns to custom layout pos) ===
     this.on(this.refs.joyZone, 'pointerdown', (e) => {
       if (this.editing) return;
       const pe = e as PointerEvent;
@@ -381,15 +412,15 @@ export class TouchController {
     this.on(window, 'pointermove', (e) => {
       const pe = e as PointerEvent;
 
-      // HUD Editor dragging
+      // HUD Editor dragging (safe clamped inside viewport)
       if (this.editing) {
         if (pe.pointerId === this.dragPointerId && this.dragId) {
           const w = Math.max(1, window.innerWidth);
           const h = Math.max(1, window.innerHeight);
           const x = pe.clientX + this.dragOffsetX;
           const y = pe.clientY + this.dragOffsetY;
-          this.layout[this.dragId].xPct = clamp((x / w) * 100, 6, 94);
-          this.layout[this.dragId].yPct = clamp((y / h) * 100, 14, 94);
+          this.layout[this.dragId].xPct = clamp((x / w) * 100, 4, 96);
+          this.layout[this.dragId].yPct = clamp((y / h) * 100, 5, 95);
           this.applyLayout();
         }
         return;
@@ -405,7 +436,6 @@ export class TouchController {
         const ny = dist > 0.001 ? dy / dist : 0;
         const localScale = this.joySize * this.layout.joy.scale;
 
-        // Knob moves inside joyBase's scaled local coordinates
         const localShiftX = (nx * clamped) / Math.max(0.5, localScale);
         const localShiftY = (ny * clamped) / Math.max(0.5, localScale);
         this.refs.joyKnob.style.transform = `translate(calc(-50% + ${localShiftX}px), calc(-50% + ${localShiftY}px))`;
@@ -418,7 +448,7 @@ export class TouchController {
         } else {
           this.moveX = nx * mag;
           this.moveY = -ny * mag;
-          this.sprint = mag > 0.72;
+          this.sprint = mag > this.sprintRadius;
         }
         this.refs.joyBase.classList.toggle('sprinting', this.sprint);
       } else if (pe.pointerId === this.lookPointerId) {
@@ -427,16 +457,8 @@ export class TouchController {
         this.lookLastX = pe.clientX;
         this.lookLastY = pe.clientY;
         this.cb.onLook(dx * 1.45 * this.lookSensMult, dy * 1.45 * this.lookSensMult);
-      } else if (pe.pointerId === this.firePointerId) {
-        // Simultaneous drag-aim while holding the Fire button!
-        const dx = pe.clientX - this.fireLastX;
-        const dy = pe.clientY - this.fireLastY;
-        this.fireLastX = pe.clientX;
-        this.fireLastY = pe.clientY;
-        if (Math.hypot(dx, dy) > 0.4) {
-          this.cb.onLook(dx * 1.25 * this.lookSensMult, dy * 1.25 * this.lookSensMult);
-        }
       }
+      // NOTE: Fire button intentionally does NOT move the camera!
     });
 
     const endPointer = (e: Event) => {
@@ -490,15 +512,13 @@ export class TouchController {
       this.lookLastY = pe.clientY;
     });
 
-    // === Fire Button (supports aiming while firing!) ===
+    // === Fire Button (firing ONLY — never drags camera!) ===
     this.on(this.refs.fireBtn, 'pointerdown', (e) => {
       if (this.editing) return;
       const pe = e as PointerEvent;
       pe.preventDefault();
       pe.stopPropagation();
       this.firePointerId = pe.pointerId;
-      this.fireLastX = pe.clientX;
-      this.fireLastY = pe.clientY;
       this.refs.fireBtn.classList.add('pressed');
       this.cb.onFireTap();
       this.cb.onFireChange(true);

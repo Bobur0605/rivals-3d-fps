@@ -43,7 +43,7 @@
           <canvas id="radar-canvas" class="radar-canvas"></canvas>
         </div>
 
-        <div class="scoreboard">
+        <div class="scoreboard" id="scoreboard">
           <div class="sb-team sb-player">
             <span class="sb-name">SIZ</span>
             <span class="sb-score" id="player-score">0</span>
@@ -59,7 +59,7 @@
         </div>
 
         <div class="hud-top-right">
-          <div class="hud-top-actions">
+          <div class="hud-top-actions" id="fps-group">
             <div class="hud-pill hud-fps" id="fps-counter">60 FPS</div>
             <button id="pause-btn" class="pause-btn hidden" type="button" aria-label="Pauza">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
@@ -103,7 +103,7 @@
       <div class="hud-bottom">
         <!-- Player HP + Movement -->
         <div class="hud-left">
-          <div class="hp-card">
+          <div class="hp-card" id="hp-card">
             <div class="hp-header">
               <span class="hp-title">
                 <svg class="hp-shield-icon" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
@@ -128,7 +128,7 @@
 
         <!-- Right Ammo & Controls -->
         <div class="hud-right">
-          <div class="ammo-card">
+          <div class="ammo-card" id="ammo-card">
             <div class="ammo-name" id="weapon-name">Assault Rifle</div>
             <div class="ammo-nums">
               <span class="ammo-mag" id="ammo-mag">30</span>
@@ -171,7 +171,7 @@
             <path d="M12.5 22.5l-4 3" />
           </svg>
         </div>
-        <div class="joy-walk-ring" aria-hidden="true"></div>
+        <div class="joy-walk-ring" id="touch-joy-walk-ring" aria-hidden="true"></div>
         <div id="touch-joy-knob" class="touch-joy-knob"></div>
       </div>
 
@@ -375,55 +375,73 @@
           </div>
         </section>
 
-        <!-- TAB 3: SETTINGS -->
+        <!-- TAB 3: SETTINGS (organized into 3 crisp sub-tabs) -->
         <section class="tab-pane" data-pane="settings">
-          <div class="settings-box">
-            <label class="setting-row" for="sens-slider">
-              <span class="setting-label">Sezgirlik (Sensitivity)</span>
-              <input id="sens-slider" class="setting-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
-              <span class="setting-val" id="sens-value">1.00x</span>
-            </label>
-            <label class="setting-row" for="ads-sens-slider">
-              <span class="setting-label">Scope sezgirligi</span>
-              <input id="ads-sens-slider" class="setting-slider" type="range" min="0.2" max="1.0" step="0.02" value="0.42" />
-              <span class="setting-val" id="ads-sens-value">0.42x</span>
-            </label>
-            <label class="setting-row" for="vol-slider">
-              <span class="setting-label">Ovoz balandligi</span>
-              <input id="vol-slider" class="setting-slider" type="range" min="0" max="1" step="0.05" value="0.55" />
-              <span class="setting-val" id="vol-value">55%</span>
-            </label>
-            <label class="setting-row" for="fov-slider">
-              <span class="setting-label">Ko'rish burchagi (FOV)</span>
-              <input id="fov-slider" class="setting-slider" type="range" min="65" max="105" step="1" value="78" />
-              <span class="setting-val" id="fov-value">78°</span>
-            </label>
-            <div class="setting-touch-row">
-              <span class="setting-label">Telefon boshqaruvi</span>
-              <div class="touch-mode-toggle" id="touch-mode-toggle">
-                <button class="tm-btn active" data-tm="auto" type="button">AVTO</button>
-                <button class="tm-btn" data-tm="on" type="button">YOQILGAN</button>
-                <button class="tm-btn" data-tm="off" type="button">O'CHIRILGAN</button>
-              </div>
+          <div class="settings-subnav" id="settings-subnav" role="tablist">
+            <button class="s-subtab active" data-sub="general" type="button">UMUMIY</button>
+            <button class="s-subtab" data-sub="mobile" type="button">MOBIL</button>
+            <button class="s-subtab" data-sub="gyro" type="button">GIROSKOP</button>
+          </div>
+
+          <!-- Sub-tab: GENERAL -->
+          <div class="settings-subpane active" data-subpane="general">
+            <div class="settings-box">
+              <label class="setting-row" for="sens-slider">
+                <span class="setting-label">Sezgirlik (Sensitivity)</span>
+                <input id="sens-slider" class="setting-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
+                <span class="setting-val" id="sens-value">1.00x</span>
+              </label>
+              <label class="setting-row" for="ads-sens-slider">
+                <span class="setting-label">Scope sezgirligi</span>
+                <input id="ads-sens-slider" class="setting-slider" type="range" min="0.2" max="1.0" step="0.02" value="0.42" />
+                <span class="setting-val" id="ads-sens-value">0.42x</span>
+              </label>
+              <label class="setting-row" for="vol-slider">
+                <span class="setting-label">Ovoz balandligi</span>
+                <input id="vol-slider" class="setting-slider" type="range" min="0" max="1" step="0.05" value="0.55" />
+                <span class="setting-val" id="vol-value">55%</span>
+              </label>
+              <label class="setting-row" for="fov-slider">
+                <span class="setting-label">Ko'rish burchagi (FOV)</span>
+                <input id="fov-slider" class="setting-slider" type="range" min="65" max="105" step="1" value="78" />
+                <span class="setting-val" id="fov-value">78°</span>
+              </label>
             </div>
-            <div class="mobile-settings-group" id="mobile-settings-group">
+          </div>
+
+          <!-- Sub-tab: MOBILE & HUD -->
+          <div class="settings-subpane" data-subpane="mobile">
+            <div class="settings-box">
+              <div class="setting-touch-row no-top">
+                <span class="setting-label">Telefon boshqaruvi</span>
+                <div class="touch-mode-toggle" id="touch-mode-toggle">
+                  <button class="tm-btn active" data-tm="auto" type="button">AVTO</button>
+                  <button class="tm-btn" data-tm="on" type="button">YOQILGAN</button>
+                  <button class="tm-btn" data-tm="off" type="button">O'CHIQ</button>
+                </div>
+              </div>
               <label class="setting-row" for="touch-sens-slider">
-                <span class="setting-label">Touch kamera sezgirligi</span>
+                <span class="setting-label">Kamera sezgirligi</span>
                 <input id="touch-sens-slider" class="setting-slider" type="range" min="0.4" max="2.5" step="0.05" value="1.0" />
                 <span class="setting-val" id="touch-sens-value">1.00x</span>
               </label>
-              <label class="setting-row" for="btn-size-slider">
-                <span class="setting-label">Tugmalar hajmi</span>
-                <input id="btn-size-slider" class="setting-slider" type="range" min="0.75" max="1.35" step="0.05" value="1.0" />
-                <span class="setting-val" id="btn-size-value">100%</span>
+              <label class="setting-row" for="sprint-radius-slider">
+                <span class="setting-label">Yugurish radiusi</span>
+                <input id="sprint-radius-slider" class="setting-slider" type="range" min="0.45" max="0.90" step="0.05" value="0.72" />
+                <span class="setting-val" id="sprint-radius-value">72%</span>
               </label>
               <label class="setting-row" for="joy-size-slider">
                 <span class="setting-label">Joystick hajmi</span>
                 <input id="joy-size-slider" class="setting-slider" type="range" min="0.75" max="1.35" step="0.05" value="1.0" />
                 <span class="setting-val" id="joy-size-value">100%</span>
               </label>
+              <label class="setting-row" for="btn-size-slider">
+                <span class="setting-label">Tugmalar hajmi</span>
+                <input id="btn-size-slider" class="setting-slider" type="range" min="0.75" max="1.35" step="0.05" value="1.0" />
+                <span class="setting-val" id="btn-size-value">100%</span>
+              </label>
               <label class="setting-row" for="btn-opacity-slider">
-                <span class="setting-label">Tugmalar shaffofligi</span>
+                <span class="setting-label">Shaffoflik</span>
                 <input id="btn-opacity-slider" class="setting-slider" type="range" min="0.35" max="1.0" step="0.05" value="0.85" />
                 <span class="setting-val" id="btn-opacity-value">85%</span>
               </label>
@@ -432,10 +450,33 @@
                 <button id="left-hand-btn" class="tm-btn" type="button">O'CHIRILGAN</button>
               </div>
               <button id="open-hud-editor-btn" class="hud-editor-open-btn" type="button">
-                HUD TUGMALARINI SOZLASH
+                BARCHA HUD ELEMENTLARINI SOZLASH
               </button>
             </div>
           </div>
+
+          <!-- Sub-tab: GYROSCOPE -->
+          <div class="settings-subpane" data-subpane="gyro">
+            <div class="settings-box">
+              <div class="setting-touch-row no-top">
+                <span class="setting-label">Giroskop rejimi</span>
+                <div class="touch-mode-toggle" id="gyro-mode-toggle">
+                  <button class="tm-btn active" data-gm-mode="off" type="button">O'CHIQ</button>
+                  <button class="tm-btn" data-gm-mode="ads" type="button">SCOPE</button>
+                  <button class="tm-btn" data-gm-mode="always" type="button">DOIMO</button>
+                </div>
+              </div>
+              <label class="setting-row" for="gyro-sens-slider">
+                <span class="setting-label">Giroskop sezgirligi</span>
+                <input id="gyro-sens-slider" class="setting-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
+                <span class="setting-val" id="gyro-sens-value">1.00x</span>
+              </label>
+              <div class="gyro-status" id="gyro-status">
+                Telefonni egib nishon olish uchun SCOPE yoki DOIMO ni tanlang.
+              </div>
+            </div>
+          </div>
+
           <button id="reset-settings-btn" class="reset-btn" type="button">STANDARTGA QAYTARISH</button>
         </section>
 
