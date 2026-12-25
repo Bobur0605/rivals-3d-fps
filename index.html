@@ -60,7 +60,7 @@
 
         <div class="hud-top-right">
           <div class="hud-top-actions" id="fps-group">
-            <div class="hud-pill hud-fps" id="fps-counter">60 FPS</div>
+            <div class="hud-pill hud-fps" id="fps-counter" title="Diagnostika">60 FPS</div>
             <button id="pause-btn" class="pause-btn hidden" type="button" aria-label="Pauza">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
                 <rect x="6" y="4" width="4" height="16" rx="1"/>
@@ -68,6 +68,7 @@
               </svg>
             </button>
           </div>
+          <div class="perf-diag hidden" id="perf-diag"></div>
           <div class="hud-pill hud-ping hidden" id="ping-counter">12 ms</div>
           <div id="kill-feed" class="kill-feed"></div>
         </div>

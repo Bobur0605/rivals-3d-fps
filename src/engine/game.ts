@@ -82,6 +82,7 @@ export interface GameHudRefs {
   playBtn: HTMLButtonElement;
   restartBtn: HTMLButtonElement;
   fpsCounter: HTMLElement;
+  perfDiag: HTMLElement;
   diffLabel: HTMLElement;
   playerScore: HTMLElement;
   botScore: HTMLElement;
@@ -154,6 +155,12 @@ export class RivalsGame {
   private perfSampleFrames = 0;
   private perfSampleTime = 0;
   private perfWarmupTimer = 2.0;
+  private diagOpen = false;
+  private gpuShortName = 'unknown';
+  private diagRenderMsSum = 0;
+  private diagCpuMsSum = 0;
+  private lastDamageDirOpacity = '';
+  private lastVignetteOpacity = '';
   private radarTimer = 0;
   private readonly botNameEl: Element | null;
   private lastBotName = '';
@@ -682,6 +689,10 @@ export class RivalsGame {
       const gl = this.renderer.getContext();
       const dbg = gl.getExtension('WEBGL_debug_renderer_info');
       const gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+      this.gpuShortName = gpu
+        .replace(/^ANGLE\s*\((?:[^,]+,\s*)?/i, '')
+        .replace(/\)\s*$/, '')
+        .slice(0, 26) || 'unknown';
       // Older mobile GPUs (e.g. Galaxy S10+ Mali-G76 / Adreno 640) start smooth in balanced mode
       if (
         /Mali-G(31|51|52|57|71|72|76)|Mali-T|Adreno.*(3\d\d|4\d\d|5\d\d|61\d|62\d|63\d|640)|PowerVR|Apple A(9|10|11|12)\b/i.test(
@@ -1058,6 +1069,14 @@ export class RivalsGame {
       e.preventDefault();
       e.stopPropagation();
       this.exitPlaySession();
+    });
+
+    this.refs.fpsCounter.addEventListener('pointerdown', (e) => {
+      if (this.touch.isEditing()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.diagOpen = !this.diagOpen;
+      this.refs.perfDiag.classList.toggle('hidden', !this.diagOpen);
     });
 
     // Runtime fallback: any real finger touch promotes touch mode when set to AVTO
@@ -1801,6 +1820,7 @@ export class RivalsGame {
   private readonly loop = (now: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
 
+    const frameStartMs = performance.now();
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
     const dt = Math.min(rawDt, 0.05);
@@ -1819,19 +1839,25 @@ export class RivalsGame {
     if (this.botAlertTimer > 0) {
       this.botAlertTimer = Math.max(0, this.botAlertTimer - dt);
     }
+    let dirOpacity = '0';
     if (this.damageDirTimer > 0) {
       this.damageDirTimer = Math.max(0, this.damageDirTimer - dt);
-      this.refs.damageDir.style.opacity = String(Math.min(1, this.damageDirTimer / 0.35));
-    } else {
-      this.refs.damageDir.style.opacity = '0';
+      dirOpacity = String(Math.min(1, this.damageDirTimer / 0.35));
     }
+    if (this.lastDamageDirOpacity !== dirOpacity) {
+      this.lastDamageDirOpacity = dirOpacity;
+      this.refs.damageDir.style.opacity = dirOpacity;
+    }
+    let vigOpacity = '0';
     if (this.player.dead && this.phase !== 'menu') {
-      this.refs.damageVignette.style.opacity = '0.72';
+      vigOpacity = '0.72';
     } else if (this.damageFlashTimer > 0) {
       this.damageFlashTimer -= dt;
-      this.refs.damageVignette.style.opacity = String(Math.min(1, this.damageFlashTimer / 0.3));
-    } else {
-      this.refs.damageVignette.style.opacity = '0';
+      vigOpacity = String(Math.min(1, this.damageFlashTimer / 0.3));
+    }
+    if (this.lastVignetteOpacity !== vigOpacity) {
+      this.lastVignetteOpacity = vigOpacity;
+      this.refs.damageVignette.style.opacity = vigOpacity;
     }
 
     if (this.phase === 'menu') {
@@ -1985,17 +2011,39 @@ export class RivalsGame {
       }
     }
 
-    // FPS counter
+    const beforeRenderMs = performance.now();
+    this.renderer.render(this.scene, this.camera);
+    const afterRenderMs = performance.now();
+
+    // FPS counter + optional tap-to-toggle telemetry readout
     this.fpsFrames += 1;
     this.fpsTimer += rawDt;
+    this.diagCpuMsSum += beforeRenderMs - frameStartMs;
+    this.diagRenderMsSum += afterRenderMs - beforeRenderMs;
     if (this.fpsTimer >= 0.4) {
       const fps = Math.round(this.fpsFrames / this.fpsTimer);
       this.refs.fpsCounter.textContent = `${fps} FPS`;
+      if (this.diagOpen) {
+        const avgRafMs = (this.fpsTimer / this.fpsFrames) * 1000;
+        const avgCpuMs = this.diagCpuMsSum / this.fpsFrames;
+        const avgRndMs = this.diagRenderMsSum / this.fpsFrames;
+        const info = this.renderer.info.render;
+        const canvasEl = this.renderer.domElement;
+        const buf = `${canvasEl.width}x${canvasEl.height}`;
+        const dpr = this.renderer.getPixelRatio().toFixed(2);
+        const scrDpr = (window.devicePixelRatio || 1).toFixed(2);
+        this.refs.perfDiag.textContent =
+          `VER: v4-diag | TIER: ${this.qualityTier.toUpperCase()}\n` +
+          `RAF: ${avgRafMs.toFixed(1)}ms | CPU: ${avgCpuMs.toFixed(1)}ms | RND: ${avgRndMs.toFixed(1)}ms\n` +
+          `BUF: ${buf} (DPR ${dpr}/${scrDpr})\n` +
+          `CALL: ${info.calls} | TRIS: ${info.triangles}\n` +
+          `GPU: ${this.gpuShortName}`;
+      }
       this.fpsFrames = 0;
       this.fpsTimer = 0;
+      this.diagCpuMsSum = 0;
+      this.diagRenderMsSum = 0;
     }
-
-    this.renderer.render(this.scene, this.camera);
   };
 
   private updateBotLabel(): void {

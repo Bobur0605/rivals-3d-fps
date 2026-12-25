@@ -43,6 +43,7 @@ new RivalsGame(canvas, {
   playBtn: document.getElementById('play-btn') as HTMLButtonElement,
   restartBtn: document.getElementById('restart-btn') as HTMLButtonElement,
   fpsCounter: document.getElementById('fps-counter')!,
+  perfDiag: document.getElementById('perf-diag')!,
   diffLabel: document.getElementById('diff-label')!,
   playerScore: document.getElementById('player-score')!,
   botScore: document.getElementById('bot-score')!,
