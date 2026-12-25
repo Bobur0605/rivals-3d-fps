@@ -4,7 +4,7 @@ import { SoundEngine } from './audio';
 import { RivalBot } from './bot';
 import { EffectsManager } from './effects';
 import { GyroController, type GyroMode } from './gyro';
-import { NetClient, type ServerMsg } from './net';
+import { NetClient, type RoomPlayerInfo, type RoomSummary, type ServerMsg } from './net';
 import { PlayerController } from './player';
 import { MiniRadar } from './radar';
 import { RemotePlayer } from './remotePlayer';
@@ -68,11 +68,25 @@ export interface GameHudRefs {
   mpQuickBtn: HTMLButtonElement;
   mpCreateBtn: HTMLButtonElement;
   mpJoinBtn: HTMLButtonElement;
+  mpTypeToggle: HTMLElement;
+  mpCreatePass: HTMLInputElement;
+  mpPassPrompt: HTMLElement;
+  mpPassLabel: HTMLElement;
+  mpJoinPass: HTMLInputElement;
+  mpPassSubmit: HTMLButtonElement;
+  mpPassCancel: HTMLButtonElement;
+  mpRoomsTitle: HTMLElement;
+  mpRoomsList: HTMLElement;
+  mpRefreshBtn: HTMLButtonElement;
   mpCopyBtn: HTMLButtonElement;
   mpLeaveBtn: HTMLButtonElement;
+  mpStartBtn: HTMLButtonElement;
   mpStatus: HTMLElement;
   mpRoomPill: HTMLElement;
   mpRoomCode: HTMLElement;
+  mpRoomLock: HTMLElement;
+  mpPlayerCount: HTMLElement;
+  mpPlayersList: HTMLElement;
   pingCounter: HTMLElement;
   modeToggle: HTMLElement;
   primarySelector: HTMLElement;
@@ -101,6 +115,7 @@ export interface GameHudRefs {
   damageVignette: HTMLElement;
   botLabel: HTMLElement;
   botHpFill: HTMLElement;
+  remoteLabels: HTMLElement;
   damageLayer: HTMLElement;
   weaponSlots: HTMLElement;
   weaponName: HTMLElement;
@@ -182,7 +197,17 @@ export class RivalsGame {
   private readonly effects: EffectsManager;
   private readonly player: PlayerController;
   private readonly bot: RivalBot;
-  private readonly remotePlayer: RemotePlayer;
+  private readonly remotePlayers = new Map<number, RemotePlayer>();
+  private readonly remoteAlertTimers = new Map<number, number>();
+  private readonly remoteLabels = new Map<
+    number,
+    { root: HTMLElement; nameEl: Element; fillEl: HTMLElement; lastName: string; lastHp: number }
+  >();
+  private roomPlayers: RoomPlayerInfo[] = [];
+  private roomList: RoomSummary[] = [];
+  private lobbyIsPrivate = false;
+  private pendingLockedRoomCode = '';
+  private onlineSpectating = false;
   private readonly net: NetClient;
   private readonly weapons: WeaponManager;
   private readonly radar: MiniRadar;
@@ -339,11 +364,6 @@ export class RivalsGame {
     this.bot = new RivalBot(this.arena);
     this.scene.add(this.bot.group);
 
-    this.remotePlayer = new RemotePlayer();
-    this.remotePlayer.setArena(this.arena);
-    this.remotePlayer.group.visible = false;
-    this.scene.add(this.remotePlayer.group);
-
     this.qualityTier = this.detectInitialQualityTier();
     this.applyQualityTier(this.qualityTier);
 
@@ -352,7 +372,9 @@ export class RivalsGame {
     this.net.onStatusChange = (connected, info) => {
       if (!connected && this.gameMode === 'online') {
         this.onlineMatchActive = false;
+        this.clearRemotePlayers();
         this.refs.mpRoomPill.classList.add('hidden');
+        this.refs.mpStartBtn.classList.add('hidden');
         this.refs.pingCounter.classList.add('hidden');
         if (info) this.refs.mpStatus.textContent = info;
       }
@@ -775,7 +797,7 @@ export class RivalsGame {
       });
     };
     setActorShadow(this.bot.group);
-    setActorShadow(this.remotePlayer.group);
+    for (const rp of this.remotePlayers.values()) setActorShadow(rp.group);
 
     this.applyArenaMaterialQuality(tier);
   }
@@ -876,13 +898,15 @@ export class RivalsGame {
 
     this.player.setArena(this.arena);
     this.bot.setArena(this.arena);
-    this.remotePlayer.setArena(this.arena);
+    for (const rp of this.remotePlayers.values()) rp.setArena(this.arena);
     this.weapons.setArena(this.arena);
     this.radar.setArena(this.arena);
 
-    this.player.respawn(this.arena.playerSpawn);
+    this.player.respawn(this.getSpawnForSlot(this.gameMode === 'online' ? this.net.slot : 0));
     this.bot.reset(this.arena.botSpawn);
-    this.remotePlayer.reset(this.arena.botSpawn);
+    for (const [slot, rp] of this.remotePlayers.entries()) {
+      rp.reset(this.getSpawnForSlot(slot));
+    }
     this.effects.clear();
     this.syncMapButtons();
     if (save) this.saveSettings();
@@ -1173,10 +1197,51 @@ export class RivalsGame {
       });
     });
 
+    // Lobby open / password toggle & password input sanitization (max 4 alphanumeric chars)
+    const sanitizePass = (input: HTMLInputElement) => {
+      input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    };
+    this.refs.mpCreatePass.addEventListener('input', () => sanitizePass(this.refs.mpCreatePass));
+    this.refs.mpJoinPass.addEventListener('input', () => sanitizePass(this.refs.mpJoinPass));
+    this.refs.roomCodeInput.addEventListener('input', () => sanitizePass(this.refs.roomCodeInput));
+
+    this.refs.mpTypeToggle.querySelectorAll<HTMLButtonElement>('.mp-type-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.lobbyIsPrivate = btn.dataset.lobby === 'private';
+        this.refs.mpTypeToggle.querySelectorAll<HTMLButtonElement>('.mp-type-btn').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        this.refs.mpCreatePass.classList.toggle('hidden', !this.lobbyIsPrivate);
+        if (this.lobbyIsPrivate) this.refs.mpCreatePass.focus();
+      });
+    });
+
     // Multiplayer Lobby buttons
     this.refs.mpQuickBtn.addEventListener('click', () => void this.joinOnlineAction('quick_match'));
     this.refs.mpCreateBtn.addEventListener('click', () => void this.joinOnlineAction('create_room'));
-    this.refs.mpJoinBtn.addEventListener('click', () => void this.joinOnlineAction('join_room'));
+    this.refs.mpJoinBtn.addEventListener('click', () => {
+      const code = this.refs.roomCodeInput.value.trim().toUpperCase();
+      const summary = this.roomList.find((r) => r.code === code);
+      if (summary?.locked) {
+        this.openPasswordPrompt(code);
+      } else {
+        void this.joinOnlineAction('join_room', code);
+      }
+    });
+    this.refs.mpPassSubmit.addEventListener('click', () => {
+      if (!this.pendingLockedRoomCode) return;
+      const pass = this.refs.mpJoinPass.value.trim().toUpperCase();
+      void this.joinOnlineAction('join_room', this.pendingLockedRoomCode, pass);
+    });
+    this.refs.mpPassCancel.addEventListener('click', () => {
+      this.pendingLockedRoomCode = '';
+      this.refs.mpJoinPass.value = '';
+      this.refs.mpPassPrompt.classList.add('hidden');
+    });
+    this.refs.mpRefreshBtn.addEventListener('click', () => void this.refreshRoomList());
+    this.refs.mpStartBtn.addEventListener('click', () => {
+      this.net.send({ type: 'start_match' });
+    });
     this.refs.mpCopyBtn.addEventListener('click', () => {
       const code = this.net.roomCode;
       if (!code) return;
@@ -1190,11 +1255,193 @@ export class RivalsGame {
       this.net.send({ type: 'leave_room' });
       this.net.roomCode = null;
       this.onlineMatchActive = false;
+      this.onlineSpectating = false;
+      this.roomPlayers = [];
+      this.clearRemotePlayers();
       this.refs.mpRoomPill.classList.add('hidden');
+      this.refs.mpStartBtn.classList.add('hidden');
       this.refs.pingCounter.classList.add('hidden');
       this.refs.mpStatus.textContent = 'Xonadan chiqdingiz';
       this.refs.playBtn.classList.add('hidden');
+      this.phase = 'menu';
     });
+  }
+
+  private escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  private openPasswordPrompt(code: string): void {
+    this.pendingLockedRoomCode = code;
+    this.refs.mpPassLabel.textContent = `${code} xonasi paroli (max 4):`;
+    this.refs.mpJoinPass.value = '';
+    this.refs.mpPassPrompt.classList.remove('hidden');
+    this.refs.mpJoinPass.focus();
+  }
+
+  private async refreshRoomList(): Promise<void> {
+    try {
+      await this.net.connect();
+      this.net.send({ type: 'list_rooms' });
+    } catch {
+      this.refs.mpStatus.textContent = 'Server topilmadi! Terminalda "pnpm.cmd run server" ni ishga tushiring.';
+    }
+  }
+
+  private getSpawnForSlot(slot: number): { x: number; y: number; z: number; yaw: number } {
+    if (slot === 0) return this.arena.playerSpawn;
+    if (slot === 1) return this.arena.botSpawn;
+    const hw = Math.max(8, this.arena.halfW - 5.5);
+    const hl = Math.max(8, this.arena.halfL - 6.5);
+    const presets: [number, number][] = [
+      [-hw, hl * 0.45],
+      [hw, hl * 0.45],
+      [-hw, -hl * 0.45],
+      [hw, -hl * 0.45],
+    ];
+    let [x, z] = presets[(slot - 2) % presets.length];
+    // Pull spawn point cleanly toward center if blocked by a map collider
+    for (let step = 0; step < 12; step++) {
+      let blocked = false;
+      for (const box of this.arena.colliders) {
+        if (box.minY > 1.8 || box.maxY < 0.2) continue;
+        if (x + 0.9 > box.minX && x - 0.9 < box.maxX && z + 0.9 > box.minZ && z - 0.9 < box.maxZ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) break;
+      x *= 0.86;
+      z *= 0.86;
+    }
+    return { x, y: 0, z, yaw: Math.atan2(-x, -z) + Math.PI };
+  }
+
+  private syncRemotePlayers(players: RoomPlayerInfo[]): void {
+    this.roomPlayers = players;
+    const activeRemoteSlots = new Set<number>();
+    const targets: RemotePlayer[] = [];
+    for (const p of players) {
+      if (p.slot === this.net.slot) continue;
+      activeRemoteSlots.add(p.slot);
+      let rp = this.remotePlayers.get(p.slot);
+      if (!rp) {
+        rp = new RemotePlayer();
+        rp.slot = p.slot;
+        rp.setArena(this.arena);
+        rp.reset(this.getSpawnForSlot(p.slot));
+        rp.group.visible = this.gameMode === 'online';
+        this.scene.add(rp.group);
+        this.remotePlayers.set(p.slot, rp);
+      }
+      rp.displayName = p.name;
+      rp.hp = p.hp;
+      rp.alive = p.alive;
+      targets.push(rp);
+    }
+
+    // Remove disconnected players
+    for (const [slot, rp] of this.remotePlayers.entries()) {
+      if (!activeRemoteSlots.has(slot)) {
+        this.scene.remove(rp.group);
+        this.remotePlayers.delete(slot);
+        this.remoteAlertTimers.delete(slot);
+        const lbl = this.remoteLabels.get(slot);
+        if (lbl) {
+          lbl.root.remove();
+          this.remoteLabels.delete(slot);
+        }
+      }
+    }
+
+    if (this.gameMode === 'online') {
+      this.weapons.setTargets(targets);
+    }
+    this.renderRoomPlayersPanel();
+  }
+
+  private clearRemotePlayers(): void {
+    for (const rp of this.remotePlayers.values()) {
+      this.scene.remove(rp.group);
+    }
+    this.remotePlayers.clear();
+    this.remoteAlertTimers.clear();
+    for (const lbl of this.remoteLabels.values()) {
+      lbl.root.remove();
+    }
+    this.remoteLabels.clear();
+    if (this.gameMode === 'online') {
+      this.weapons.setTargets([]);
+    }
+  }
+
+  private renderRoomList(rooms: RoomSummary[]): void {
+    this.roomList = rooms;
+    this.refs.mpRoomsTitle.textContent = `XONALAR (${rooms.length})`;
+    const listEl = this.refs.mpRoomsList;
+    listEl.innerHTML = '';
+
+    if (rooms.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'mp-empty';
+      empty.textContent = "Hozircha aktiv xona yo'q — birinchi bo'lib yarating!";
+      listEl.appendChild(empty);
+      return;
+    }
+
+    for (const r of rooms) {
+      const row = document.createElement('div');
+      row.className = 'mp-room-item';
+
+      const meta = document.createElement('div');
+      meta.className = 'mp-room-meta';
+      const title = document.createElement('div');
+      title.className = 'mp-room-title';
+      title.textContent = `${r.locked ? '🔒 ' : ''}${r.code} • ${r.hostName}`;
+      const sub = document.createElement('div');
+      sub.className = 'mp-room-sub';
+      const statusTxt = r.phase === 'waiting' ? 'KUTMOQDA' : "O'YINDA";
+      sub.textContent = `${MAP_NAMES[r.mapId] ?? r.mapId} • ${statusTxt}${r.locked ? ' • PAROLLI' : ''}`;
+      meta.append(title, sub);
+
+      const count = document.createElement('div');
+      const full = r.playerCount >= r.maxPlayers;
+      count.className = `mp-room-count${full ? ' full' : ''}`;
+      count.textContent = `${r.playerCount}/${r.maxPlayers}`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mp-copy-btn';
+      btn.textContent = full ? "TO'LA" : 'KIRISH';
+      btn.disabled = full || this.net.roomCode === r.code;
+      btn.addEventListener('click', () => {
+        if (r.locked) {
+          this.openPasswordPrompt(r.code);
+        } else {
+          void this.joinOnlineAction('join_room', r.code);
+        }
+      });
+
+      row.append(meta, count, btn);
+      listEl.appendChild(row);
+    }
+  }
+
+  private renderRoomPlayersPanel(): void {
+    const count = this.roomPlayers.length;
+    this.refs.mpPlayerCount.textContent = `O'YINCHILAR: ${count}/6`;
+    this.refs.mpPlayersList.innerHTML = '';
+    for (const p of this.roomPlayers) {
+      const chip = document.createElement('span');
+      chip.className = `mp-player-chip${p.slot === this.net.slot ? ' me' : ''}`;
+      const crown = p.slot === this.net.hostSlot ? '★ ' : '';
+      chip.textContent = `${crown}${p.name} (${p.score})`;
+      this.refs.mpPlayersList.appendChild(chip);
+    }
   }
 
   private switchGameMode(mode: 'bot' | 'online'): void {
@@ -1208,8 +1455,9 @@ export class RivalsGame {
       this.refs.diffGroup.classList.add('hidden');
       this.refs.diffLabel.textContent = 'ONLINE';
       this.bot.group.visible = false;
-      this.remotePlayer.group.visible = true;
-      this.weapons.setTarget(this.remotePlayer);
+      this.refs.botLabel.classList.add('hidden');
+      this.weapons.setTargets(Array.from(this.remotePlayers.values()));
+      void this.refreshRoomList();
       if (!this.onlineMatchActive) {
         this.refs.playBtn.classList.add('hidden');
         this.refs.restartBtn.classList.add('hidden');
@@ -1217,13 +1465,17 @@ export class RivalsGame {
     } else {
       this.net.disconnect();
       this.onlineMatchActive = false;
+      this.onlineSpectating = false;
+      this.roomPlayers = [];
+      this.clearRemotePlayers();
       this.refs.onlineBox.classList.add('hidden');
+      this.refs.mpPassPrompt.classList.add('hidden');
       this.refs.pingCounter.classList.add('hidden');
       this.refs.mpRoomPill.classList.add('hidden');
+      this.refs.mpStartBtn.classList.add('hidden');
       this.refs.diffGroup.classList.remove('hidden');
       this.refs.diffLabel.textContent = DIFFICULTIES[this.bot.difficulty].label;
       this.bot.group.visible = true;
-      this.remotePlayer.group.visible = false;
       this.weapons.setTarget(this.bot);
       this.refs.playBtn.classList.remove('hidden');
       this.refs.playBtn.textContent = "O'YNASH";
@@ -1231,17 +1483,28 @@ export class RivalsGame {
     }
   }
 
-  private async joinOnlineAction(action: 'quick_match' | 'create_room' | 'join_room'): Promise<void> {
+  private async joinOnlineAction(
+    action: 'quick_match' | 'create_room' | 'join_room',
+    codeOverride?: string,
+    password?: string
+  ): Promise<void> {
     this.audio.unlock();
     const rawName = this.refs.playerNameInput.value.trim();
     this.localName = rawName || 'SIZ';
 
-    if (action === 'join_room') {
-      const code = this.refs.roomCodeInput.value.trim().toUpperCase();
-      if (code.length < 4) {
-        this.refs.mpStatus.textContent = '4 belgili xona kodini kiriting!';
+    if (action === 'create_room' && this.lobbyIsPrivate) {
+      const pw = this.refs.mpCreatePass.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      if (!pw) {
+        this.refs.mpStatus.textContent = "Parolli lobbi uchun 1–4 ta harf yoki raqam kiriting!";
+        this.refs.mpCreatePass.focus();
         return;
       }
+    }
+
+    const code = (codeOverride ?? this.refs.roomCodeInput.value).trim().toUpperCase();
+    if (action === 'join_room' && code.length < 4) {
+      this.refs.mpStatus.textContent = '4 belgili xona kodini kiriting!';
+      return;
     }
 
     this.refs.mpStatus.textContent = 'Serverga ulanilmoqda...';
@@ -1255,28 +1518,69 @@ export class RivalsGame {
     if (action === 'join_room') {
       this.net.send({
         type: 'join_room',
-        code: this.refs.roomCodeInput.value.trim().toUpperCase(),
+        code,
         name: this.localName,
+        password: password ?? '',
+      });
+    } else if (action === 'create_room') {
+      const pw = this.lobbyIsPrivate
+        ? this.refs.mpCreatePass.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4)
+        : '';
+      this.net.send({
+        type: 'create_room',
+        name: this.localName,
+        mapId: this.currentMapId,
+        isPrivate: this.lobbyIsPrivate,
+        password: pw,
       });
     } else {
-      this.net.send({ type: action, name: this.localName, mapId: this.currentMapId });
+      this.net.send({ type: 'quick_match', name: this.localName, mapId: this.currentMapId });
     }
   }
 
+  private getPlayerNameBySlot(slot: number): string {
+    if (slot === this.net.slot) return 'SIZ';
+    const found = this.roomPlayers.find((p) => p.slot === slot);
+    return found ? found.name : `O'YINCHI ${slot + 1}`;
+  }
+
   private handleServerMessage(msg: ServerMsg): void {
+    if (msg.type === 'room_list') {
+      this.renderRoomList(msg.rooms);
+      return;
+    }
+
     if (msg.type === 'error') {
       this.refs.mpStatus.textContent = msg.message;
+      if (msg.code === 'BAD_PASSWORD' && msg.roomCode) {
+        this.openPasswordPrompt(msg.roomCode);
+      }
       return;
     }
 
     if (msg.type === 'room_joined') {
+      this.pendingLockedRoomCode = '';
+      this.refs.mpPassPrompt.classList.add('hidden');
       if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
         this.switchMap(msg.mapId, false);
       }
       this.refs.mpRoomPill.classList.remove('hidden');
       this.refs.mpRoomCode.textContent = msg.code;
-      this.refs.mpStatus.textContent = `Raqib kutilmoqda... Kodni do'stingizga yuboring: ${msg.code}`;
+      this.refs.mpRoomLock.classList.toggle('hidden', !msg.locked);
       this.refs.pingCounter.classList.remove('hidden');
+      this.syncRemotePlayers(msg.players);
+      this.updateRoomLobbyControls(msg.phase, msg.hostSlot, msg.players.length);
+      this.renderRoomList(this.roomList);
+      return;
+    }
+
+    if (msg.type === 'room_update') {
+      if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
+        this.switchMap(msg.mapId, false);
+      }
+      this.refs.mpRoomLock.classList.toggle('hidden', !msg.locked);
+      this.syncRemotePlayers(msg.players);
+      this.updateRoomLobbyControls(msg.phase, msg.hostSlot, msg.players.length);
       return;
     }
 
@@ -1287,79 +1591,82 @@ export class RivalsGame {
       return;
     }
 
-    if (msg.type === 'match_ready') {
-      if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
-        this.switchMap(msg.mapId, false);
-      }
-      this.onlineMatchActive = true;
-      this.opponentName = msg.names[1 - this.net.slot] || 'RAQIB';
-      this.remotePlayer.displayName = this.opponentName;
-      this.refs.mpStatus.textContent = `Raqib topildi: ${this.opponentName}! O'yin boshlanmoqda...`;
-      this.refs.playBtn.classList.remove('hidden');
-      this.refs.playBtn.textContent = "O'YINGA KIRISH";
-      this.playerScore = 0;
-      this.botScore = 0;
-      this.roundNumber = 1;
-      this.totalHeadshots = 0;
-      this.totalDamage = 0;
-      this.weapons.resetMatchStats();
-      this.refs.killFeed.innerHTML = '';
-      this.updateScoreboard();
-      // Request pointer lock seamlessly when user clicks (browsers require gesture),
-      // while the round countdown starts immediately in sync.
-      this.refs.overlaySubtitle.textContent = `Raqib ulandi (${this.opponentName})! O'ynash uchun pastdagi tugmani bosing.`;
-      return;
-    }
-
     if (msg.type === 'round_start') {
       if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
         this.switchMap(msg.mapId, false);
       }
+      this.onlineMatchActive = true;
+      this.onlineSpectating = !msg.aliveSlots.includes(this.net.slot);
       this.roundNumber = msg.round;
-      this.playerScore = msg.scores[this.net.slot];
-      this.botScore = msg.scores[1 - this.net.slot];
-      const mySpawn = this.net.slot === 0 ? this.arena.playerSpawn : this.arena.botSpawn;
-      const oppSpawn = this.net.slot === 0 ? this.arena.botSpawn : this.arena.playerSpawn;
-      this.playerHp = this.playerMaxHp;
+      this.playerScore = msg.scores[this.net.slot] ?? 0;
+      const otherScores = msg.players
+        .filter((p) => p.slot !== this.net.slot)
+        .map((p) => p.score);
+      this.botScore = otherScores.length > 0 ? Math.max(...otherScores) : 0;
+      this.opponentName =
+        msg.players.length > 2
+          ? `${msg.players.length} O'YINCHI`
+          : this.getPlayerNameBySlot(msg.players.find((p) => p.slot !== this.net.slot)?.slot ?? 1);
+
+      this.syncRemotePlayers(msg.players);
+      for (const [slot, rp] of this.remotePlayers.entries()) {
+        rp.reset(this.getSpawnForSlot(slot));
+      }
+
+      const mySpawn = this.getSpawnForSlot(this.net.slot);
+      this.playerHp = this.onlineSpectating ? 0 : this.playerMaxHp;
       this.player.respawn(mySpawn);
-      this.remotePlayer.reset(oppSpawn);
       this.weapons.resetForRound();
-      this.weapons.setViewVisible(true);
+      this.weapons.setViewVisible(!this.onlineSpectating);
       this.effects.clear();
       this.refs.damageLayer.innerHTML = '';
       this.phase = 'countdown';
       this.phaseTimer = msg.countdownMs / 1000;
       this.lastCountdownInt = -1;
+      this.refs.mpStartBtn.classList.add('hidden');
+      this.refs.playBtn.classList.remove('hidden');
+      this.refs.playBtn.textContent = "O'YINGA KIRISH";
+      this.refs.mpStatus.textContent = `Raund ${msg.round} boshlanmoqda!`;
       this.updateHpHud();
       this.updateScoreboard();
-      this.showBanner('3', `RAUND ${this.roundNumber}`, '');
+      this.showBanner(
+        this.onlineSpectating ? 'KUZATISH' : '3',
+        this.onlineSpectating ? 'Keyingi raundda kirasiz' : `RAUND ${this.roundNumber}`,
+        ''
+      );
       return;
     }
 
     if (msg.type === 'fight') {
       this.phase = 'playing';
       this.audio.playCountdown(true);
-      this.showBanner('FIGHT!', '', 'win');
-      setTimeout(() => {
-        if (this.phase === 'playing') this.hideBanner();
-      }, 550);
+      this.showBanner(this.onlineSpectating ? 'KUZATISH' : 'FIGHT!', '', 'win');
+      if (!this.onlineSpectating) {
+        setTimeout(() => {
+          if (this.phase === 'playing') this.hideBanner();
+        }, 550);
+      }
       return;
     }
 
     if (msg.type === 'opp_state') {
-      this.remotePlayer.applyNetworkState(
-        msg.x,
-        msg.y,
-        msg.z,
-        msg.yaw,
-        msg.crouch,
-        msg.grounded,
-        msg.weapon
-      );
+      let rp = this.remotePlayers.get(msg.slot);
+      if (!rp) {
+        rp = new RemotePlayer();
+        rp.slot = msg.slot;
+        rp.setArena(this.arena);
+        rp.reset(this.getSpawnForSlot(msg.slot));
+        rp.displayName = this.getPlayerNameBySlot(msg.slot);
+        this.scene.add(rp.group);
+        this.remotePlayers.set(msg.slot, rp);
+        this.weapons.setTargets(Array.from(this.remotePlayers.values()));
+      }
+      rp.applyNetworkState(msg.x, msg.y, msg.z, msg.yaw, msg.crouch, msg.grounded, msg.weapon);
       return;
     }
 
     if (msg.type === 'opp_shot') {
+      this.remoteAlertTimers.set(msg.slot, 0.55);
       this.botAlertTimer = 0.55;
       this.audio.playBotShot();
       this.effects.spawnTracer(
@@ -1378,7 +1685,30 @@ export class RivalsGame {
     }
 
     if (msg.type === 'opp_hp') {
-      this.remotePlayer.hp = msg.hp;
+      const rp = this.remotePlayers.get(msg.slot);
+      if (rp) rp.hp = msg.hp;
+      return;
+    }
+
+    if (msg.type === 'player_killed') {
+      const killerName = this.getPlayerNameBySlot(msg.killerSlot);
+      const victimName = this.getPlayerNameBySlot(msg.victimSlot);
+      const localWon = msg.killerSlot === this.net.slot;
+      this.pushKillFeedNames(killerName, victimName, localWon, msg.weapon, msg.headshot);
+      if (msg.victimSlot === this.net.slot) {
+        this.onlineSpectating = true;
+        this.weapons.clearInput();
+        this.weapons.setViewVisible(false);
+        this.player.startDeathFall(
+          this.hasLastKillSourcePos ? this.lastKillSourcePos : undefined,
+          this.hasLastKillShotDir ? this.lastKillShotDir : undefined,
+          msg.headshot
+        );
+        this.refs.crosshair.classList.add('hidden');
+        this.refs.scopeOverlay.classList.add('hidden');
+      } else {
+        this.remotePlayers.get(msg.victimSlot)?.markDead();
+      }
       return;
     }
 
@@ -1401,51 +1731,36 @@ export class RivalsGame {
 
     if (msg.type === 'round_end') {
       const playerWon = msg.winnerSlot === this.net.slot;
-      this.playerScore = msg.scores[this.net.slot];
-      this.botScore = msg.scores[1 - this.net.slot];
+      this.playerScore = msg.scores[this.net.slot] ?? 0;
+      const otherScores = this.roomPlayers
+        .filter((p) => p.slot !== this.net.slot)
+        .map((p) => msg.scores[p.slot] ?? 0);
+      this.botScore = otherScores.length > 0 ? Math.max(...otherScores) : 0;
       this.lastKillWeapon = msg.weapon;
       this.lastKillHeadshot = msg.headshot;
-      this.pushKillFeed(playerWon, msg.weapon, msg.headshot);
       this.audio.playRoundEnd(playerWon);
       this.updateScoreboard();
       this.weapons.clearInput();
 
-      if (playerWon) {
-        this.remotePlayer.markDead();
-      } else {
-        this.weapons.setViewVisible(false);
-        this.player.startDeathFall(
-          this.hasLastKillSourcePos ? this.lastKillSourcePos : this.remotePlayer.position,
-          this.hasLastKillShotDir ? this.lastKillShotDir : undefined,
-          msg.headshot
-        );
-        this.refs.crosshair.classList.add('hidden');
-        this.refs.scopeOverlay.classList.add('hidden');
-      }
-
+      const winnerName = this.getPlayerNameBySlot(msg.winnerSlot);
       const detail = msg.headshot ? `${msg.weapon} • HEADSHOT` : msg.weapon;
       if (msg.matchOver) {
         this.phase = 'match_end';
         this.phaseTimer = 2.6;
         this.showBanner(
           playerWon ? "G'ALABA!" : "MAG'LUBIYAT",
-          `${this.playerScore} - ${this.botScore} • ${detail}`,
+          `${winnerName} • ${this.playerScore} - ${this.botScore}`,
           playerWon ? 'win' : 'lose'
         );
       } else {
         this.phase = 'round_end';
         this.phaseTimer = 2.8;
         this.showBanner(
-          playerWon ? 'RAUND SIZNIKI!' : `${this.opponentName} YUTDI`,
+          playerWon ? 'RAUND SIZNIKI!' : `${winnerName} YUTDI`,
           `${detail} • ${this.playerScore} - ${this.botScore}`,
           playerWon ? 'win' : 'lose'
         );
       }
-      return;
-    }
-
-    if (msg.type === 'opp_rematch_ready') {
-      this.refs.overlaySubtitle.textContent = `${this.opponentName} qayta o'ynashga tayyor!`;
       return;
     }
 
@@ -1455,6 +1770,25 @@ export class RivalsGame {
       this.exitPlaySession();
       this.refs.mpStatus.textContent = msg.message;
       this.refs.playBtn.classList.add('hidden');
+    }
+  }
+
+  private updateRoomLobbyControls(phase: string, hostSlot: number, count: number): void {
+    const isHost = hostSlot === this.net.slot;
+    if (phase === 'waiting') {
+      this.refs.mpStartBtn.classList.toggle('hidden', !(isHost && count >= 2));
+      this.refs.playBtn.classList.add('hidden');
+      this.refs.mpStatus.textContent =
+        count < 2
+          ? `O'yinchilar kutilmoqda (${count}/6). Do'stingiz ro'yxatdan yoki kod bilan kirsin!`
+          : isHost
+            ? `${count}/6 tayyor! "O'YINNI BOSHLASH" tugmasini bosing.`
+            : `${count}/6 tayyor! Xona egasi boshlashi kutilmoqda...`;
+    } else {
+      this.refs.mpStartBtn.classList.add('hidden');
+      this.onlineMatchActive = true;
+      this.refs.playBtn.classList.remove('hidden');
+      this.refs.playBtn.textContent = "O'YINGA KIRISH";
     }
   }
 
@@ -1623,6 +1957,7 @@ export class RivalsGame {
     if (this.gameMode === 'online' && this.onlineMatchActive) {
       this.net.send({
         type: 'hit',
+        targetSlot: evt.targetSlot,
         damage: evt.amount,
         headshot: evt.headshot,
         weapon: evt.weaponName,
@@ -1695,20 +2030,33 @@ export class RivalsGame {
   }
 
   private pushKillFeed(playerWon: boolean, weaponName: string, headshot: boolean): void {
+    const opp = this.gameMode === 'online' ? this.opponentName : 'BOT';
+    if (playerWon) {
+      this.pushKillFeedNames('SIZ', opp, true, weaponName, headshot);
+    } else {
+      this.pushKillFeedNames(opp, 'SIZ', false, weaponName, headshot);
+    }
+  }
+
+  private pushKillFeedNames(
+    killerName: string,
+    victimName: string,
+    localWon: boolean,
+    weaponName: string,
+    headshot: boolean
+  ): void {
     const item = document.createElement('div');
-    item.className = `${playerWon ? 'kf-item' : 'kf-item bot-kill'}${headshot ? ' is-hs' : ''}`;
+    item.className = `${localWon ? 'kf-item' : 'kf-item bot-kill'}${headshot ? ' is-hs' : ''}`;
     const wid = this.resolveWeaponIconId(weaponName);
     const svgIcon = this.getWeaponSilhouetteSvg(wid);
     const hsTag = headshot
       ? '<span class="kf-hs"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/><path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15"/></svg>HEADSHOT</span>'
       : '';
-    const opp = this.gameMode === 'online' ? this.opponentName : 'BOT';
-    const weaponBadge = `<span class="kf-weapon-wrap">${svgIcon}<span class="kf-weapon">${weaponName}</span></span>`;
-    if (playerWon) {
-      item.innerHTML = `<span class="kf-you">SIZ</span>${weaponBadge}${hsTag}<span class="kf-bot">${opp}</span>`;
-    } else {
-      item.innerHTML = `<span class="kf-bot">${opp}</span>${weaponBadge}${hsTag}<span class="kf-you">SIZ</span>`;
-    }
+    const kSafe = this.escapeHtml(killerName);
+    const vSafe = this.escapeHtml(victimName);
+    const wSafe = this.escapeHtml(weaponName);
+    const weaponBadge = `<span class="kf-weapon-wrap">${svgIcon}<span class="kf-weapon">${wSafe}</span></span>`;
+    item.innerHTML = `<span class="${localWon ? 'kf-you' : 'kf-bot'}">${kSafe}</span>${weaponBadge}${hsTag}<span class="${localWon ? 'kf-bot' : 'kf-you'}">${vSafe}</span>`;
     this.refs.killFeed.prepend(item);
     while (this.refs.killFeed.children.length > 4) {
       this.refs.killFeed.lastChild?.remove();
@@ -2009,9 +2357,10 @@ export class RivalsGame {
         }
       }
 
-      const combatActive = this.phase === 'playing';
+      const combatActive = this.phase === 'playing' && !(isOnline && this.onlineSpectating);
       const playerCanMove =
-        this.phase === 'playing' || (this.phase === 'round_end' && !this.player.dead);
+        (this.phase === 'playing' && !(isOnline && this.onlineSpectating)) ||
+        (this.phase === 'round_end' && !this.player.dead && !(isOnline && this.onlineSpectating));
 
       if (this.useTouch()) {
         this.player.setTouchMove(this.touch.moveX, this.touch.moveY, this.touch.sprint);
@@ -2022,7 +2371,11 @@ export class RivalsGame {
       const weaponHud = this.weapons.update(dt, combatActive, hudState.speed);
 
       if (isOnline) {
-        this.remotePlayer.update(dt);
+        for (const [slot, rp] of this.remotePlayers.entries()) {
+          rp.update(dt);
+          const at = this.remoteAlertTimers.get(slot) ?? 0;
+          if (at > 0) this.remoteAlertTimers.set(slot, Math.max(0, at - dt));
+        }
         this.netSendTimer += dt;
         if (this.netSendTimer >= 0.05) {
           this.netSendTimer = 0;
@@ -2064,23 +2417,40 @@ export class RivalsGame {
         }
       }
 
-      const activeOpponentPos = isOnline ? this.remotePlayer.position : this.bot.position;
-      const activeOpponentAlive = isOnline ? this.remotePlayer.alive : this.bot.alive;
-
       this.radarTimer += dt;
       if (this.radarTimer >= 0.033) {
         this.radarTimer = 0;
-        this.radar.render(
-          {
-            playerPos: this.player.position,
-            playerYaw: this.player.yaw,
-            botPos: activeOpponentPos,
-            botAlive: activeOpponentAlive,
-            botAlertTimer: this.botAlertTimer,
-            grenades: this.weapons.getGrenadePositions(),
-          },
-          this.elapsed
-        );
+        if (isOnline) {
+          const opponents = Array.from(this.remotePlayers.entries()).map(([slot, rp]) => ({
+            pos: rp.position,
+            alive: rp.alive,
+            alertTimer: this.remoteAlertTimers.get(slot) ?? 0,
+          }));
+          this.radar.render(
+            {
+              playerPos: this.player.position,
+              playerYaw: this.player.yaw,
+              botPos: this.bot.position,
+              botAlive: false,
+              botAlertTimer: 0,
+              opponents,
+              grenades: this.weapons.getGrenadePositions(),
+            },
+            this.elapsed
+          );
+        } else {
+          this.radar.render(
+            {
+              playerPos: this.player.position,
+              playerYaw: this.player.yaw,
+              botPos: this.bot.position,
+              botAlive: this.bot.alive,
+              botAlertTimer: this.botAlertTimer,
+              grenades: this.weapons.getGrenadePositions(),
+            },
+            this.elapsed
+          );
+        }
       }
 
       this.updateHud(hudState.moveState, hudState.speed, weaponHud);
@@ -2088,7 +2458,7 @@ export class RivalsGame {
     } else {
       // Paused: keep remote synced if online, freeze bot if offline
       if (this.gameMode === 'online' && this.onlineMatchActive) {
-        this.remotePlayer.update(dt);
+        for (const rp of this.remotePlayers.values()) rp.update(dt);
       } else {
         this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);
       }
@@ -2151,10 +2521,62 @@ export class RivalsGame {
 
   private updateBotLabel(): void {
     const isOnline = this.gameMode === 'online' && this.onlineMatchActive;
-    const alive = isOnline ? this.remotePlayer.alive : this.bot.alive;
-    const pos = isOnline ? this.remotePlayer.position : this.bot.position;
-    const hp = isOnline ? this.remotePlayer.hp : this.bot.hp;
-    const maxHp = isOnline ? this.remotePlayer.maxHp : this.bot.maxHp;
+    if (isOnline) {
+      this.refs.botLabel.classList.add('hidden');
+      for (const [slot, rp] of this.remotePlayers.entries()) {
+        let entry = this.remoteLabels.get(slot);
+        if (!entry) {
+          const root = document.createElement('div');
+          root.className = 'bot-label hidden';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'bot-name';
+          const track = document.createElement('div');
+          track.className = 'bot-hp-track';
+          const fillEl = document.createElement('div');
+          fillEl.className = 'bot-hp-fill';
+          track.appendChild(fillEl);
+          root.append(nameEl, track);
+          this.refs.remoteLabels.appendChild(root);
+          entry = { root, nameEl, fillEl, lastName: '', lastHp: -1 };
+          this.remoteLabels.set(slot, entry);
+        }
+        if (!rp.alive) {
+          entry.root.classList.add('hidden');
+          continue;
+        }
+        this.projVec.copy(rp.position);
+        this.projVec.y += 2.68;
+        this.projVec.project(this.camera);
+        if (this.projVec.z > 1 || this.projVec.z < -1) {
+          entry.root.classList.add('hidden');
+          continue;
+        }
+        const x = (this.projVec.x * 0.5 + 0.5) * window.innerWidth;
+        const y = (-this.projVec.y * 0.5 + 0.5) * window.innerHeight;
+        if (x < -40 || x > window.innerWidth + 40 || y < -40 || y > window.innerHeight + 40) {
+          entry.root.classList.add('hidden');
+          continue;
+        }
+        if (entry.lastName !== rp.displayName) {
+          entry.lastName = rp.displayName;
+          entry.nameEl.textContent = rp.displayName;
+        }
+        entry.root.classList.remove('hidden');
+        entry.root.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        const hpPct = Math.round(Math.max(0, (rp.hp / rp.maxHp) * 100));
+        if (entry.lastHp !== hpPct) {
+          entry.lastHp = hpPct;
+          entry.fillEl.style.width = `${hpPct}%`;
+        }
+      }
+      return;
+    }
+
+    // Bot mode (single label)
+    const alive = this.bot.alive;
+    const pos = this.bot.position;
+    const hp = this.bot.hp;
+    const maxHp = this.bot.maxHp;
 
     if (!alive) {
       this.refs.botLabel.classList.add('hidden');
@@ -2176,7 +2598,7 @@ export class RivalsGame {
       return;
     }
 
-    const nextName = isOnline ? this.opponentName : 'RIVAL BOT';
+    const nextName = 'RIVAL BOT';
     if (this.botNameEl && this.lastBotName !== nextName) {
       this.lastBotName = nextName;
       this.botNameEl.textContent = nextName;

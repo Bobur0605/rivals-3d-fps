@@ -1,24 +1,82 @@
 import type { MapId } from './types';
 import type { WeaponId } from './weapons/config';
 
+export type RoomPhase = 'waiting' | 'countdown' | 'playing' | 'round_end' | 'match_end';
+
+export interface RoomSummary {
+  code: string;
+  hostName: string;
+  mapId: MapId;
+  playerCount: number;
+  maxPlayers: number;
+  locked: boolean;
+  phase: RoomPhase;
+}
+
+export interface RoomPlayerInfo {
+  slot: number;
+  name: string;
+  score: number;
+  alive: boolean;
+  hp: number;
+  rematchReady: boolean;
+}
+
 export type ServerMsg =
-  | { type: 'room_joined'; code: string; slot: 0 | 1; name: string; mapId: MapId }
-  | { type: 'match_ready'; code: string; names: [string, string]; mapId: MapId }
+  | { type: 'room_list'; rooms: RoomSummary[] }
+  | {
+      type: 'room_joined';
+      code: string;
+      slot: number;
+      hostSlot: number;
+      name: string;
+      mapId: MapId;
+      locked: boolean;
+      maxPlayers: number;
+      phase: RoomPhase;
+      players: RoomPlayerInfo[];
+    }
+  | {
+      type: 'room_update';
+      code: string;
+      hostSlot: number;
+      mapId: MapId;
+      locked: boolean;
+      maxPlayers: number;
+      phase: RoomPhase;
+      players: RoomPlayerInfo[];
+    }
   | { type: 'map_changed'; mapId: MapId }
-  | { type: 'round_start'; round: number; scores: [number, number]; countdownMs: number; mapId: MapId }
+  | {
+      type: 'round_start';
+      round: number;
+      scores: number[];
+      aliveSlots: number[];
+      players: RoomPlayerInfo[];
+      countdownMs: number;
+      mapId: MapId;
+    }
   | { type: 'fight' }
+  | {
+      type: 'player_killed';
+      killerSlot: number;
+      victimSlot: number;
+      weapon: string;
+      headshot: boolean;
+    }
   | {
       type: 'round_end';
       winnerSlot: number;
       loserSlot: number;
       weapon: string;
       headshot: boolean;
-      scores: [number, number];
+      scores: number[];
       matchOver: boolean;
       round: number;
     }
   | {
       type: 'opp_state';
+      slot: number;
       x: number;
       y: number;
       z: number;
@@ -30,6 +88,7 @@ export type ServerMsg =
     }
   | {
       type: 'opp_shot';
+      slot: number;
       from: [number, number, number];
       to: [number, number, number];
       color: number;
@@ -39,6 +98,7 @@ export type ServerMsg =
     }
   | {
       type: 'opp_grenade';
+      slot: number;
       pos: [number, number, number];
       vel: [number, number, number];
     }
@@ -48,12 +108,12 @@ export type ServerMsg =
       hp: number;
       headshot: boolean;
       weapon: string;
+      fromSlot: number;
       fromPos: [number, number, number] | null;
     }
-  | { type: 'opp_hp'; hp: number }
-  | { type: 'opp_rematch_ready' }
+  | { type: 'opp_hp'; slot: number; hp: number }
   | { type: 'opponent_left'; message: string }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; code?: string; roomCode?: string }
   | { type: 'pong'; t: number };
 
 export class NetClient {
@@ -62,7 +122,8 @@ export class NetClient {
   public connected = false;
   public pingMs = 0;
   public roomCode: string | null = null;
-  public slot: 0 | 1 = 0;
+  public slot = 0;
+  public hostSlot = 0;
 
   public onMessage?: (msg: ServerMsg) => void;
   public onStatusChange?: (connected: boolean, info?: string) => void;
@@ -109,6 +170,9 @@ export class NetClient {
         if (msg.type === 'room_joined') {
           this.roomCode = msg.code;
           this.slot = msg.slot;
+          this.hostSlot = msg.hostSlot;
+        } else if (msg.type === 'room_update') {
+          this.hostSlot = msg.hostSlot;
         }
         this.onMessage?.(msg);
       };

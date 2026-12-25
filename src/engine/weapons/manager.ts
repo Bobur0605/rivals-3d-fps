@@ -8,6 +8,7 @@ import { WEAPON_ORDER, WEAPONS, type WeaponDef, type WeaponId } from './config';
 import { createWeaponViewRig, type WeaponViewRig } from './models';
 
 export interface CombatTarget {
+  slot?: number;
   alive: boolean;
   getBodyCenter: () => THREE.Vector3;
   raycast: (origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number) => { hit: RayHit; headshot: boolean } | null;
@@ -37,6 +38,7 @@ export interface DamageEvent {
   worldPos: THREE.Vector3;
   killed: boolean;
   weaponName: string;
+  targetSlot?: number;
 }
 
 export interface WeaponHudState {
@@ -85,7 +87,7 @@ export class WeaponManager {
   private readonly effects: EffectsManager;
   private readonly audio: SoundEngine;
   private readonly player: PlayerController;
-  private bot: CombatTarget;
+  private targets: CombatTarget[];
 
   public onDamageBot?: (evt: DamageEvent) => void;
   public onSelfDamage?: (amount: number) => void;
@@ -108,7 +110,7 @@ export class WeaponManager {
     this.effects = effects;
     this.audio = audio;
     this.player = player;
-    this.bot = bot;
+    this.targets = [bot];
 
     this.camera.add(this.viewRoot);
 
@@ -167,7 +169,11 @@ export class WeaponManager {
   }
 
   public setTarget(target: CombatTarget): void {
-    this.bot = target;
+    this.targets = [target];
+  }
+
+  public setTargets(targets: CombatTarget[]): void {
+    this.targets = targets;
   }
 
   public setArena(arena: ArenaData): void {
@@ -449,10 +455,7 @@ export class WeaponManager {
     const baseDir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
     const spread = this.scoped && def.adsSpread !== undefined ? def.adsSpread : def.spread;
 
-    let totalDamage = 0;
-    let anyHeadshot = false;
-    let anyKilled = false;
-    const hitPoint = new THREE.Vector3();
+    const hitSummary = new Map<CombatTarget, { amount: number; headshot: boolean; killed: boolean; worldPos: THREE.Vector3 }>();
 
     for (let i = 0; i < def.pellets; i++) {
       const dir = baseDir.clone();
@@ -462,11 +465,22 @@ export class WeaponManager {
       dir.normalize();
 
       const worldHit = raycastWorld(camOrigin, dir, def.range, this.arena.colliders, this.arena.ramps);
-      const maxBotDist = worldHit ? worldHit.distance : def.range;
-      const botHit = this.bot.raycast(camOrigin, dir, maxBotDist);
+      let bestDist = worldHit ? worldHit.distance : def.range;
+      let hitTarget: CombatTarget | null = null;
+      let bestHit: { hit: RayHit; headshot: boolean } | null = null;
 
-      const tracerEnd = botHit
-        ? botHit.hit.point
+      for (const t of this.targets) {
+        if (!t.alive) continue;
+        const res = t.raycast(camOrigin, dir, bestDist);
+        if (res && res.hit.distance <= bestDist) {
+          bestDist = res.hit.distance;
+          bestHit = res;
+          hitTarget = t;
+        }
+      }
+
+      const tracerEnd = bestHit
+        ? bestHit.hit.point
         : worldHit
           ? worldHit.point
           : camOrigin.clone().addScaledVector(dir, def.range);
@@ -477,30 +491,45 @@ export class WeaponManager {
       this.effects.spawnTracer(tracerStart, tracerEnd, def.tracerColor, tracerThickness, tracerLife);
       this.onLocalShot?.(tracerStart, tracerEnd, def.tracerColor, tracerThickness, tracerLife, def.id);
 
-      if (botHit) {
-        const dmg = Math.round(def.damage * (botHit.headshot ? def.headshotMultiplier : 1));
+      if (bestHit && hitTarget) {
+        const dmg = Math.round(def.damage * (bestHit.headshot ? def.headshotMultiplier : 1));
         const kb = dir.clone().multiplyScalar(def.id === 'shotgun' ? 2.4 : def.id === 'sniper' ? 4.2 : 0.9);
-        const killed = this.bot.takeDamage(dmg, kb);
-        totalDamage += dmg;
-        if (botHit.headshot) anyHeadshot = true;
-        if (killed) anyKilled = true;
-        hitPoint.copy(botHit.hit.point);
-        this.effects.spawnSparks(botHit.hit.point, botHit.hit.normal, botHit.headshot ? 0xfacc15 : 0xf87171, 4, 6);
+        const killed = hitTarget.takeDamage(dmg, kb);
+        const prev = hitSummary.get(hitTarget);
+        if (prev) {
+          prev.amount += dmg;
+          prev.headshot = prev.headshot || bestHit.headshot;
+          prev.killed = prev.killed || killed;
+          prev.worldPos.copy(bestHit.hit.point);
+        } else {
+          hitSummary.set(hitTarget, {
+            amount: dmg,
+            headshot: bestHit.headshot,
+            killed,
+            worldPos: bestHit.hit.point.clone(),
+          });
+        }
+        this.effects.spawnSparks(bestHit.hit.point, bestHit.hit.normal, bestHit.headshot ? 0xfacc15 : 0xf87171, 4, 6);
       } else if (worldHit) {
         this.effects.spawnSparks(worldHit.point, worldHit.normal, 0xfde68a, def.id === 'shotgun' ? 2 : 5, 6);
       }
     }
 
-    if (totalDamage > 0) {
+    if (hitSummary.size > 0) {
       this.shotsHit += 1;
-      this.audio.playHitmarker(anyHeadshot);
-      this.onDamageBot?.({
-        amount: totalDamage,
-        headshot: anyHeadshot,
-        worldPos: hitPoint,
-        killed: anyKilled,
-        weaponName: def.shortName,
-      });
+      let anyHs = false;
+      for (const s of hitSummary.values()) if (s.headshot) anyHs = true;
+      this.audio.playHitmarker(anyHs);
+      for (const [target, s] of hitSummary.entries()) {
+        this.onDamageBot?.({
+          amount: s.amount,
+          headshot: s.headshot,
+          worldPos: s.worldPos,
+          killed: s.killed,
+          weaponName: def.shortName,
+          targetSlot: target.slot,
+        });
+      }
     }
 
     // Auto-reload when mag runs empty
@@ -520,26 +549,36 @@ export class WeaponManager {
 
     const camOrigin = this.camera.position.clone();
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-    const toBot = this.bot.getBodyCenter().sub(camOrigin);
-    const dist = toBot.length();
-
-    if (this.bot.alive && dist <= reach) {
-      const angleDot = forward.dot(toBot.clone().normalize());
-      if (angleDot > 0.48 || dist < 1.8) {
-        const isHead = forward.y > 0.08 && dist < reach;
-        const dmg = Math.round(dmgBase * (isHead ? 1.35 : 1));
-        const killed = this.bot.takeDamage(dmg, forward.clone().multiplyScalar(8));
-        this.audio.playHitmarker(isHead);
-        const hitPos = this.bot.getBodyCenter();
-        this.effects.spawnSparks(hitPos, forward.clone().negate(), 0x22d3ee, 10, 9);
-        this.onDamageBot?.({
-          amount: dmg,
-          headshot: isHead,
-          worldPos: hitPos,
-          killed,
-          weaponName: isDash ? 'KATANA DASH' : 'KATANA',
-        });
+    let bestTarget: CombatTarget | null = null;
+    let bestDist = reach + 0.01;
+    for (const t of this.targets) {
+      if (!t.alive) continue;
+      const toT = t.getBodyCenter().sub(camOrigin);
+      const dist = toT.length();
+      if (dist <= reach && dist < bestDist) {
+        const angleDot = forward.dot(toT.clone().normalize());
+        if (angleDot > 0.48 || dist < 1.8) {
+          bestDist = dist;
+          bestTarget = t;
+        }
       }
+    }
+
+    if (bestTarget) {
+      const isHead = forward.y > 0.08 && bestDist < reach;
+      const dmg = Math.round(dmgBase * (isHead ? 1.35 : 1));
+      const killed = bestTarget.takeDamage(dmg, forward.clone().multiplyScalar(8));
+      this.audio.playHitmarker(isHead);
+      const hitPos = bestTarget.getBodyCenter();
+      this.effects.spawnSparks(hitPos, forward.clone().negate(), 0x22d3ee, 10, 9);
+      this.onDamageBot?.({
+        amount: dmg,
+        headshot: isHead,
+        worldPos: hitPos,
+        killed,
+        weaponName: isDash ? 'KATANA DASH' : 'KATANA',
+        targetSlot: bestTarget.slot,
+      });
     }
   }
 
@@ -775,26 +814,30 @@ export class WeaponManager {
     // Visual-only for opponent grenades (damage is reported by thrower's client to server)
     if (remote) return;
 
-    // Damage bot
-    if (this.bot.alive) {
-      const botPos = this.bot.getBodyCenter();
-      const d = botPos.distanceTo(center);
+    // Damage all alive opponents within blast radius
+    let anyHit = false;
+    for (const target of this.targets) {
+      if (!target.alive) continue;
+      const targetPos = target.getBodyCenter();
+      const d = targetPos.distanceTo(center);
       if (d <= blastRadius) {
         const falloff = 1 - d / blastRadius;
         const dmg = Math.max(18, Math.round(WEAPONS.grenade.damage * falloff));
-        const kb = botPos.clone().sub(center).normalize().multiplyScalar(14 * falloff);
+        const kb = targetPos.clone().sub(center).normalize().multiplyScalar(14 * falloff);
         kb.y += 6 * falloff;
-        const killed = this.bot.takeDamage(dmg, kb);
-        this.audio.playHitmarker(false);
+        const killed = target.takeDamage(dmg, kb);
+        anyHit = true;
         this.onDamageBot?.({
           amount: dmg,
           headshot: false,
-          worldPos: botPos,
+          worldPos: targetPos,
           killed,
           weaponName: 'GRENADE',
+          targetSlot: target.slot,
         });
       }
     }
+    if (anyHit) this.audio.playHitmarker(false);
 
     // Reduced self-damage so grenade plays stay fun
     if (playerDist <= blastRadius * 0.85) {

@@ -7,6 +7,7 @@ export interface RadarState {
   botPos: THREE.Vector3;
   botAlive: boolean;
   botAlertTimer: number; // >0 when bot recently shot
+  opponents?: { pos: THREE.Vector3; alive: boolean; alertTimer?: number }[];
   grenades: THREE.Vector3[];
 }
 
@@ -135,9 +136,13 @@ export class MiniRadar {
       ctx.fill();
     }
 
-    // Enemy Bot blip (clamped to radar edge if far away so you always have directional awareness)
-    if (state.botAlive) {
-      let [bx, by] = toRadar(state.botPos.x, state.botPos.z);
+    // Enemy blip(s) — supports 1v1 bot or up to 5 online opponents
+    const blips =
+      state.opponents ??
+      [{ pos: state.botPos, alive: state.botAlive, alertTimer: state.botAlertTimer }];
+    for (const enemy of blips) {
+      if (!enemy.alive) continue;
+      let [bx, by] = toRadar(enemy.pos.x, enemy.pos.z);
       const vx = bx - r;
       const vy = by - r;
       const d = Math.hypot(vx, vy);
@@ -147,9 +152,10 @@ export class MiniRadar {
         by = r + (vy / d) * maxR;
       }
 
-      if (state.botAlertTimer > 0) {
-        const pulse = 6 + (1 - Math.min(1, state.botAlertTimer / 0.5)) * 8;
-        ctx.strokeStyle = `rgba(248, 113, 113, ${Math.min(0.9, state.botAlertTimer * 2)})`;
+      const alert = enemy.alertTimer ?? 0;
+      if (alert > 0) {
+        const pulse = 6 + (1 - Math.min(1, alert / 0.5)) * 8;
+        ctx.strokeStyle = `rgba(248, 113, 113, ${Math.min(0.9, alert * 2)})`;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(bx, by, pulse, 0, Math.PI * 2);

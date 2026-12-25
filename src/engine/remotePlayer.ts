@@ -15,6 +15,7 @@ export interface RemoteHitResult {
 export class RemotePlayer {
   public readonly group = new THREE.Group();
   public position = new THREE.Vector3();
+  public slot = 0;
   public hp = 100;
   public readonly maxHp = 100;
   public alive = true;
