@@ -7,7 +7,7 @@ export interface RadarState {
   botPos: THREE.Vector3;
   botAlive: boolean;
   botAlertTimer: number; // >0 when bot recently shot
-  opponents?: { pos: THREE.Vector3; alive: boolean; alertTimer?: number }[];
+  opponents?: { pos: THREE.Vector3; alive: boolean; alertTimer?: number; teammate?: boolean }[];
   grenades: THREE.Vector3[];
 }
 
@@ -152,7 +152,7 @@ export class MiniRadar {
         by = r + (vy / d) * maxR;
       }
 
-      const alert = enemy.alertTimer ?? 0;
+      const alert = enemy.teammate ? 0 : (enemy.alertTimer ?? 0);
       if (alert > 0) {
         const pulse = 6 + (1 - Math.min(1, alert / 0.5)) * 8;
         ctx.strokeStyle = `rgba(248, 113, 113, ${Math.min(0.9, alert * 2)})`;
@@ -162,7 +162,7 @@ export class MiniRadar {
         ctx.stroke();
       }
 
-      ctx.fillStyle = '#ef4444';
+      ctx.fillStyle = enemy.teammate ? '#00e5ff' : '#ef4444';
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.4;
       ctx.beginPath();

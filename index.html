@@ -46,16 +46,16 @@
 
         <div class="scoreboard" id="scoreboard">
           <div class="sb-team sb-player">
-            <span class="sb-name">SIZ</span>
+            <span class="sb-name" id="sb-left-name">SIZ</span>
             <span class="sb-score" id="player-score">0</span>
           </div>
           <div class="sb-mid">
             <div class="sb-round" id="round-label">RAUND 1</div>
-            <div class="sb-target">5 GACHA</div>
+            <div class="sb-target" id="sb-target">5 GACHA</div>
           </div>
           <div class="sb-team sb-bot">
             <span class="sb-score" id="bot-score">0</span>
-            <span class="sb-name">BOT</span>
+            <span class="sb-name" id="sb-right-name">BOT</span>
           </div>
         </div>
 
@@ -316,10 +316,10 @@
             </div>
           </div>
 
-          <!-- Game Mode Switch: VS BOT vs ONLINE -->
+          <!-- Game Mode Switch: VS BOT vs ONLINE 3v3 -->
           <div class="game-mode-tabs" id="game-mode-tabs">
             <button class="gmt-btn active" data-gm="bot" type="button">VS BOT</button>
-            <button class="gmt-btn" data-gm="online" type="button">ONLINE (6 GACHA)</button>
+            <button class="gmt-btn" data-gm="online" type="button">ONLINE (3V3)</button>
           </div>
 
           <!-- Difficulty Selector (VS BOT only) -->
@@ -392,9 +392,12 @@
                   <button id="mp-leave-btn" class="mp-copy-btn danger" type="button">CHIQISH</button>
                 </div>
               </div>
-              <div class="mp-player-count" id="mp-player-count">O'YINCHILAR: 1/6</div>
+              <div class="mp-player-count" id="mp-player-count">O'YINCHILAR: 1/6 (3v3 • 10 GACHA)</div>
               <div class="mp-players-list" id="mp-players-list"></div>
-              <button id="mp-start-btn" class="mp-btn primary hidden" type="button">O'YINNI BOSHLASH</button>
+              <div class="mp-actions">
+                <button id="mp-switch-team-btn" class="mp-btn" type="button">JAMOANI ALMASHTIRISH</button>
+                <button id="mp-start-btn" class="mp-btn primary hidden" type="button">O'YINNI BOSHLASH</button>
+              </div>
             </div>
           </div>
 
@@ -408,7 +411,7 @@
 
         <!-- TAB 2: MAPS & LOADOUT -->
         <section class="tab-pane" data-pane="loadout">
-          <div class="field-group">
+          <div class="field-group" id="map-field-group">
             <div class="field-label">XARITA TANLASH</div>
             <div class="map-selector" id="map-selector">
               <button class="map-btn active" data-map="arena" type="button">
@@ -436,6 +439,9 @@
                 <small>Kiber-neon tungi tom</small>
               </button>
             </div>
+          </div>
+          <div class="mp-map-locked hidden" id="map-locked-note">
+            Xaritani faqat xona yaratuvchisi o'yin tugagach o'zgartirishi mumkin.
           </div>
 
           <div class="loadout-box" id="loadout-box">

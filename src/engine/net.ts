@@ -16,6 +16,7 @@ export interface RoomSummary {
 export interface RoomPlayerInfo {
   slot: number;
   name: string;
+  team: 0 | 1;
   score: number;
   alive: boolean;
   hp: number;
@@ -33,6 +34,8 @@ export type ServerMsg =
       mapId: MapId;
       locked: boolean;
       maxPlayers: number;
+      targetRounds: number;
+      teamScores: [number, number];
       phase: RoomPhase;
       players: RoomPlayerInfo[];
     }
@@ -43,6 +46,8 @@ export type ServerMsg =
       mapId: MapId;
       locked: boolean;
       maxPlayers: number;
+      targetRounds: number;
+      teamScores: [number, number];
       phase: RoomPhase;
       players: RoomPlayerInfo[];
     }
@@ -51,6 +56,8 @@ export type ServerMsg =
       type: 'round_start';
       round: number;
       scores: number[];
+      teamScores: [number, number];
+      targetRounds: number;
       aliveSlots: number[];
       players: RoomPlayerInfo[];
       countdownMs: number;
@@ -67,10 +74,13 @@ export type ServerMsg =
   | {
       type: 'round_end';
       winnerSlot: number;
+      winnerTeam: 0 | 1;
       loserSlot: number;
       weapon: string;
       headshot: boolean;
       scores: number[];
+      teamScores: [number, number];
+      targetRounds: number;
       matchOver: boolean;
       round: number;
     }

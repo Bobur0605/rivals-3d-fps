@@ -9,8 +9,9 @@ const __dirname = path.dirname(__filename);
 const DIST_DIR = path.resolve(__dirname, '../dist');
 
 const PORT = Number(process.env.PORT || 3001);
-const TARGET_ROUNDS = 5;
+const ONLINE_TARGET_ROUNDS = 10;
 const MAX_HP = 100;
+const MAX_PER_TEAM = 3;
 const MAX_PLAYERS = 6;
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const VALID_MAPS = ['arena', 'docks', 'crossroads', 'big_arena', 'sky_citadel', 'neon_bazaar'];
@@ -133,6 +134,7 @@ function serializePlayers(room) {
   return activePlayers(room).map((p) => ({
     slot: p.slot,
     name: p.name,
+    team: p.team,
     score: p.score,
     alive: p.alive,
     hp: p.hp,
@@ -140,36 +142,8 @@ function serializePlayers(room) {
   }));
 }
 
-function serializeScores(room) {
-  return room.players.map((p) => (p ? p.score : 0));
-}
-
-function serializeRoomList() {
-  const list = [];
-  for (const room of rooms.values()) {
-    const players = activePlayers(room);
-    if (players.length === 0) continue;
-    const host = room.players[room.hostSlot] || players[0];
-    list.push({
-      code: room.code,
-      hostName: host ? host.name : 'HOST',
-      mapId: room.mapId || 'arena',
-      playerCount: players.length,
-      maxPlayers: MAX_PLAYERS,
-      locked: Boolean(room.password),
-      phase: room.phase,
-    });
-  }
-  return list;
-}
-
-function broadcastRoomList() {
-  const payload = { type: 'room_list', rooms: serializeRoomList() };
-  for (const client of wss.clients) {
-    if (client.readyState === 1) {
-      send(client, payload);
-    }
-  }
+function teamCount(room, team) {
+  return activePlayers(room).filter((p) => p.team === team).length;
 }
 
 function broadcastRoomUpdate(room) {
@@ -180,6 +154,8 @@ function broadcastRoomUpdate(room) {
     mapId: room.mapId || 'arena',
     locked: Boolean(room.password),
     maxPlayers: MAX_PLAYERS,
+    targetRounds: ONLINE_TARGET_ROUNDS,
+    teamScores: [room.teamScores[0], room.teamScores[1]],
     phase: room.phase,
     players: serializePlayers(room),
   });
@@ -213,6 +189,8 @@ function startRound(room) {
     type: 'round_start',
     round: room.round,
     scores: serializeScores(room),
+    teamScores: [room.teamScores[0], room.teamScores[1]],
+    targetRounds: ONLINE_TARGET_ROUNDS,
     aliveSlots,
     players: serializePlayers(room),
     countdownMs: 2600,
@@ -232,25 +210,37 @@ function startRound(room) {
 function checkRoundEnd(room, lastKillerSlot, lastVictimSlot, weapon, headshot) {
   if (room.phase !== 'playing') return;
   const players = activePlayers(room);
-  const alive = players.filter((p) => p.alive);
-  if (alive.length > 1) return;
+  const alive0 = players.filter((p) => p.team === 0 && p.alive);
+  const alive1 = players.filter((p) => p.team === 1 && p.alive);
+  if (alive0.length > 0 && alive1.length > 0) return;
 
-  const winner = alive[0] || room.players[lastKillerSlot] || players[0];
-  if (!winner) return;
+  let winnerTeam = 0;
+  if (alive0.length > 0 && alive1.length === 0) {
+    winnerTeam = 0;
+  } else if (alive1.length > 0 && alive0.length === 0) {
+    winnerTeam = 1;
+  } else {
+    const killer = room.players[lastKillerSlot];
+    winnerTeam = killer ? killer.team : 0;
+  }
 
-  winner.score += 1;
+  room.teamScores[winnerTeam] += 1;
   const scores = serializeScores(room);
-  const matchOver = winner.score >= TARGET_ROUNDS;
+  const matchOver =
+    room.teamScores[0] >= ONLINE_TARGET_ROUNDS || room.teamScores[1] >= ONLINE_TARGET_ROUNDS;
 
   room.phase = matchOver ? 'match_end' : 'round_end';
 
   broadcast(room, {
     type: 'round_end',
-    winnerSlot: winner.slot,
+    winnerSlot: (winnerTeam === 0 ? alive0[0] : alive1[0])?.slot ?? lastKillerSlot,
+    winnerTeam,
     loserSlot: lastVictimSlot,
     weapon: weapon || 'RIFLE',
     headshot: Boolean(headshot),
     scores,
+    teamScores: [room.teamScores[0], room.teamScores[1]],
+    targetRounds: ONLINE_TARGET_ROUNDS,
     matchOver,
     round: room.round,
   });
@@ -259,7 +249,7 @@ function checkRoundEnd(room, lastKillerSlot, lastVictimSlot, weapon, headshot) {
   if (!matchOver) {
     const delayMs = 2800;
     room.nextRoundTimer = setTimeout(() => {
-      if (activePlayers(room).length >= 2) {
+      if (teamCount(room, 0) >= 1 && teamCount(room, 1) >= 1) {
         room.round += 1;
         startRound(room);
       } else {
@@ -294,12 +284,14 @@ function removeFromRoom(ws) {
     room.hostSlot = remaining[0].slot;
   }
 
-  if (remaining.length < 2 && room.phase !== 'waiting') {
+  const c0 = teamCount(room, 0);
+  const c1 = teamCount(room, 1);
+  if ((c0 === 0 || c1 === 0) && room.phase !== 'waiting') {
     clearTimers(room);
     room.phase = 'waiting';
-    send(remaining[0].ws, {
+    broadcast(room, {
       type: 'opponent_left',
-      message: "Raqiblar chiqib ketdi. Yangi o'yinchilar kutilmoqda...",
+      message: "Raqib jamoa chiqib ketdi. Yangi o'yinchilar kutilmoqda...",
     });
   } else if (room.phase === 'playing') {
     checkRoundEnd(room, remaining[0].slot, slot, 'LEFT', false);
@@ -310,11 +302,14 @@ function removeFromRoom(ws) {
 }
 
 function joinRoom(ws, room, name) {
+  const c0 = teamCount(room, 0);
+  const c1 = teamCount(room, 1);
   const slot = room.players.findIndex((p) => p === null);
-  if (slot === -1) {
-    send(ws, { type: 'error', message: `Bu xona to'lgan! (${MAX_PLAYERS}/${MAX_PLAYERS})` });
+  if (slot === -1 || (c0 >= MAX_PER_TEAM && c1 >= MAX_PER_TEAM)) {
+    send(ws, { type: 'error', message: `Bu xona to'lgan! (3v3)` });
     return false;
   }
+  const team = c0 <= c1 ? 0 : 1;
 
   const cleanName = String(name || `O'YINCHI ${slot + 1}`)
     .trim()
@@ -326,6 +321,7 @@ function joinRoom(ws, room, name) {
   room.players[slot] = {
     ws,
     slot,
+    team,
     name: cleanName,
     hp: joinAlive ? MAX_HP : 0,
     alive: joinAlive,
@@ -342,6 +338,8 @@ function joinRoom(ws, room, name) {
     mapId: room.mapId || 'arena',
     locked: Boolean(room.password),
     maxPlayers: MAX_PLAYERS,
+    targetRounds: ONLINE_TARGET_ROUNDS,
+    teamScores: [room.teamScores[0], room.teamScores[1]],
     phase: room.phase,
     players: serializePlayers(room),
   });
@@ -390,6 +388,7 @@ wss.on('connection', (ws) => {
         mapId: cleanMapId(msg.mapId),
         password: pw,
         hostSlot: 0,
+        teamScores: [0, 0],
         players: new Array(MAX_PLAYERS).fill(null),
         round: 1,
         phase: 'waiting',
@@ -446,6 +445,7 @@ wss.on('connection', (ws) => {
           mapId: cleanMapId(msg.mapId),
           password: '',
           hostSlot: 0,
+          teamScores: [0, 0],
           players: new Array(MAX_PLAYERS).fill(null),
           round: 1,
           phase: 'waiting',
@@ -469,20 +469,38 @@ wss.on('connection', (ws) => {
     if (!room) return;
     const slot = ws.slot;
 
-    if (msg.type === 'set_map' && (room.phase === 'waiting' || room.phase === 'match_end')) {
+    // Host ONLY can change map, and ONLY before match starts or after match ends!
+    if (msg.type === 'set_map') {
+      if (slot !== room.hostSlot || (room.phase !== 'waiting' && room.phase !== 'match_end')) {
+        return;
+      }
       room.mapId = cleanMapId(msg.mapId);
       broadcast(room, { type: 'map_changed', mapId: room.mapId });
       broadcastRoomList();
       return;
     }
 
+    if (msg.type === 'switch_team' && (room.phase === 'waiting' || room.phase === 'match_end')) {
+      const me = room.players[slot];
+      if (!me) return;
+      const targetTeam = me.team === 0 ? 1 : 0;
+      if (teamCount(room, targetTeam) >= MAX_PER_TEAM) {
+        send(ws, { type: 'error', message: "Bu jamoa to'lgan (3/3)!" });
+        return;
+      }
+      me.team = targetTeam;
+      broadcastRoomUpdate(room);
+      return;
+    }
+
     if (msg.type === 'start_match' && room.phase === 'waiting') {
       if (slot !== room.hostSlot) return;
-      if (activePlayers(room).length < 2) {
-        send(ws, { type: 'error', message: "O'yinni boshlash uchun kamida 2 ta o'yinchi kerak!" });
+      if (teamCount(room, 0) < 1 || teamCount(room, 1) < 1) {
+        send(ws, { type: 'error', message: "Har bir jamoada kamida 1 ta o'yinchi bo'lishi kerak!" });
         return;
       }
       room.round = 1;
+      room.teamScores = [0, 0];
       for (const p of room.players) {
         if (p) p.score = 0;
       }
@@ -536,18 +554,20 @@ wss.on('connection', (ws) => {
 
       let targetSlot = Number.isInteger(msg.targetSlot) ? msg.targetSlot : -1;
       if (targetSlot < 0 || targetSlot >= MAX_PLAYERS || targetSlot === slot) {
-        const fallback = activePlayers(room).find((p) => p.slot !== slot && p.alive);
+        const fallback = activePlayers(room).find((p) => p.slot !== slot && p.team !== attacker.team && p.alive);
         if (!fallback) return;
         targetSlot = fallback.slot;
       }
       const victim = room.players[targetSlot];
-      if (!victim || !victim.alive || victim.hp <= 0) return;
+      // No friendly fire in 3v3 team mode!
+      if (!victim || !victim.alive || victim.hp <= 0 || victim.team === attacker.team) return;
 
       const dmg = Math.max(0, Math.min(180, Math.round(Number(msg.damage) || 0)));
       if (dmg <= 0) return;
 
       victim.hp = Math.max(0, victim.hp - dmg);
       const killed = victim.hp <= 0;
+      if (killed) attacker.score += 1;
 
       send(victim.ws, {
         type: 'you_hit',
@@ -610,8 +630,9 @@ wss.on('connection', (ws) => {
       self.rematchReady = true;
       const players = activePlayers(room);
       const readyCount = players.filter((p) => p.rematchReady).length;
-      if (players.length >= 2 && readyCount === players.length) {
+      if (teamCount(room, 0) >= 1 && teamCount(room, 1) >= 1 && readyCount === players.length) {
         room.round = 1;
+        room.teamScores = [0, 0];
         for (const p of players) p.score = 0;
         startRound(room);
       } else {

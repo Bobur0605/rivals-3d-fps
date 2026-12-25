@@ -16,6 +16,8 @@ export class RemotePlayer {
   public readonly group = new THREE.Group();
   public position = new THREE.Vector3();
   public slot = 0;
+  public team: 0 | 1 = 1;
+  public isTeammate = false;
   public hp = 100;
   public readonly maxHp = 100;
   public alive = true;
@@ -37,6 +39,12 @@ export class RemotePlayer {
 
   private readonly bodyParts: THREE.Mesh[] = [];
   private readonly partColors: number[] = [];
+  private readonly plateMesh: THREE.Mesh;
+  private readonly helmetMesh: THREE.Mesh;
+  private readonly leftArmMesh: THREE.Mesh;
+  private readonly rightArmMesh: THREE.Mesh;
+  private readonly coreMat: THREE.MeshStandardMaterial;
+  private readonly visorMat: THREE.MeshStandardMaterial;
   private readonly leftArm: THREE.Group;
   private readonly rightArm: THREE.Group;
   private readonly leftLeg: THREE.Group;
@@ -76,11 +84,10 @@ export class RemotePlayer {
       this.torsoGroup
     );
     plate.position.set(0, 1.28, 0);
+    this.plateMesh = plate;
 
-    const core = new THREE.Mesh(
-      new THREE.BoxGeometry(0.24, 0.14, 0.06),
-      mkMat(0xfecdd3, 0.2, 0.2, 0xf43f5e, 1.2)
-    );
+    this.coreMat = mkMat(0xfecdd3, 0.2, 0.2, 0xf43f5e, 1.2);
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.06), this.coreMat);
     core.position.set(0, 1.32, 0.3);
     this.torsoGroup.add(core);
 
@@ -102,11 +109,10 @@ export class RemotePlayer {
       this.headGroup
     );
     helmet.position.set(0, 0.5, 0);
+    this.helmetMesh = helmet;
 
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.54, 0.16, 0.1),
-      mkMat(0x0f172a, 0.15, 0.8, 0xfb7185, 0.55)
-    );
+    this.visorMat = mkMat(0x0f172a, 0.15, 0.8, 0xfb7185, 0.55);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.16, 0.1), this.visorMat);
     visor.position.set(0, 0.32, 0.31);
     this.headGroup.add(visor);
 
@@ -141,6 +147,7 @@ export class RemotePlayer {
       this.leftArm
     );
     lArm.position.set(0, -0.34, 0);
+    this.leftArmMesh = lArm;
 
     this.rightArm = new THREE.Group();
     this.rightArm.position.set(-0.68, 1.56, 0);
@@ -152,6 +159,7 @@ export class RemotePlayer {
       this.rightArm
     );
     rArm.position.set(0, -0.34, 0);
+    this.rightArmMesh = rArm;
 
     // Visual weapon proxy (color/length tweaks per weapon type!)
     this.gunBlade = new THREE.Mesh(
@@ -164,6 +172,30 @@ export class RemotePlayer {
 
   public setArena(arena: ArenaData): void {
     this.arena = arena;
+  }
+
+  public setTeamVisual(team: 0 | 1, isTeammate: boolean): void {
+    this.team = team;
+    this.isTeammate = isTeammate;
+    const isBlue = team === 0;
+    const plateCol = isBlue ? 0x0ea5e9 : 0xf43f5e;
+    const helmetCol = isBlue ? 0x0284c7 : 0xe11d48;
+    const armCol = isBlue ? 0x0369a1 : 0xbe123c;
+    const coreCol = isBlue ? 0xbae6fd : 0xfecdd3;
+    const glowCol = isBlue ? 0x38bdf8 : 0xf43f5e;
+
+    const setPartBase = (mesh: THREE.Mesh, color: number) => {
+      const idx = this.bodyParts.indexOf(mesh);
+      if (idx !== -1) this.partColors[idx] = color;
+      (mesh.material as THREE.MeshStandardMaterial).color.setHex(color);
+    };
+    setPartBase(this.plateMesh, plateCol);
+    setPartBase(this.helmetMesh, helmetCol);
+    setPartBase(this.leftArmMesh, armCol);
+    setPartBase(this.rightArmMesh, armCol);
+    this.coreMat.color.setHex(coreCol);
+    this.coreMat.emissive.setHex(glowCol);
+    this.visorMat.emissive.setHex(glowCol);
   }
 
   private findDeathGroundY(): number {
