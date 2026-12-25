@@ -141,115 +141,179 @@
     <!-- Start / Pause / Match End Overlay -->
     <div id="overlay" class="overlay">
       <div class="panel">
-        <div class="logo-tag" id="overlay-tag">1V1 DUEL • FIRST TO 5</div>
-        <h1 class="title" id="overlay-title">RIVALS<span>3D</span></h1>
+        <!-- Compact Header -->
+        <div class="panel-header">
+          <h1 class="title" id="overlay-title">RIVALS<span>3D</span></h1>
+          <div class="logo-tag" id="overlay-tag">1V1 DUEL • FIRST TO 5</div>
+        </div>
         <p class="subtitle" id="overlay-subtitle">
-          6 ta qurol bilan aqlli AI botga qarshi 1v1 duel. 5 ta raund yutgan g'olib!
+          Arena'ni tanlang, qurol to'plamini sozlang va 1v1 duelni boshlang!
         </p>
 
-        <!-- Match End Stats (hidden until match ends) -->
-        <div class="stats-row hidden" id="stats-row">
-          <div class="stat-box">
-            <div class="stat-val" id="stat-score">0 - 0</div>
-            <div class="stat-lbl">Hisob</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-val" id="stat-headshots">0</div>
-            <div class="stat-lbl">Headshot</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-val" id="stat-accuracy">0%</div>
-            <div class="stat-lbl">Aniqlik</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-val" id="stat-damage">0</div>
-            <div class="stat-lbl">Zarar</div>
-          </div>
-        </div>
+        <!-- Primary Navigation Tabs -->
+        <nav class="menu-nav" id="menu-nav" aria-label="Menyu bo'limlari">
+          <button class="menu-tab active" data-tab="play" type="button">O'YNA</button>
+          <button class="menu-tab" data-tab="loadout" type="button">XARITA &amp; QUROL</button>
+          <button class="menu-tab" data-tab="settings" type="button">SOZLAMALAR</button>
+          <button class="menu-tab" data-tab="controls" type="button">BOSHQARUV</button>
+        </nav>
 
-        <!-- Game Mode Switch: VS BOT vs ONLINE 1V1 -->
-        <div class="game-mode-tabs" id="game-mode-tabs">
-          <button class="gmt-btn active" data-gm="bot">VS BOT</button>
-          <button class="gmt-btn" data-gm="online">ONLINE 1V1</button>
-        </div>
-
-        <!-- Online 1v1 Lobby Panel -->
-        <div class="online-box hidden" id="online-box">
-          <input id="player-name-input" class="mp-input" type="text" maxlength="14" placeholder="Ismingiz (masalan: Ali)" />
-          <div class="mp-actions">
-            <button id="mp-quick-btn" class="mp-btn primary" type="button">TEZ O'YIN</button>
-            <button id="mp-create-btn" class="mp-btn" type="button">XONA YARATISH</button>
-          </div>
-          <div class="mp-join-row">
-            <input id="room-code-input" class="mp-input code" type="text" maxlength="4" placeholder="KOD" />
-            <button id="mp-join-btn" class="mp-btn" type="button">KIRISH</button>
-          </div>
-          <div class="mp-status" id="mp-status">Serverga ulanish uchun tugmani bosing</div>
-          <div class="mp-room-pill hidden" id="mp-room-pill">
-            <span>XONA KODI: <strong id="mp-room-code">----</strong></span>
-            <button id="mp-copy-btn" class="mp-copy-btn" type="button">NUSXA</button>
-            <button id="mp-leave-btn" class="mp-copy-btn danger" type="button">CHIQISH</button>
-          </div>
-        </div>
-
-        <!-- Map Selector -->
-        <div class="map-selector" id="map-selector">
-          <button class="map-btn active" data-map="arena">ARENA</button>
-          <button class="map-btn" data-map="docks">DOCKS</button>
-          <button class="map-btn" data-map="crossroads">CROSSROADS</button>
-          <button class="map-btn" data-map="big_arena">BIG ARENA</button>
-        </div>
-
-        <!-- Difficulty Selector -->
-        <div class="diff-selector" id="diff-selector">
-          <button class="diff-btn" data-diff="easy">OSON</button>
-          <button class="diff-btn active" data-diff="medium">O'RTA</button>
-          <button class="diff-btn" data-diff="hard">QIYIN</button>
-        </div>
-
-        <!-- Loadout Selector -->
-        <div class="loadout-box" id="loadout-box">
-          <div class="loadout-head">
-            <span class="setting-label">QUROL REJIMI</span>
-            <div class="mode-toggle" id="mode-toggle">
-              <button class="mode-btn active" data-mode="all">6 TA (HAMMASI)</button>
-              <button class="mode-btn" data-mode="classic">4 TA (KLASSIK)</button>
+        <!-- TAB 1: PLAY -->
+        <section class="tab-pane active" data-pane="play">
+          <!-- Match End Stats (hidden until match ends) -->
+          <div class="stats-row hidden" id="stats-row">
+            <div class="stat-box">
+              <div class="stat-val" id="stat-score">0 - 0</div>
+              <div class="stat-lbl">Hisob</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val" id="stat-headshots">0</div>
+              <div class="stat-lbl">Headshot</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val" id="stat-accuracy">0%</div>
+              <div class="stat-lbl">Aniqlik</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val" id="stat-damage">0</div>
+              <div class="stat-lbl">Zarar</div>
             </div>
           </div>
-          <div class="primary-row" id="primary-selector">
-            <button class="prim-btn active" data-prim="rifle">ASSAULT RIFLE</button>
-            <button class="prim-btn" data-prim="shotgun">SHOTGUN</button>
-            <button class="prim-btn" data-prim="sniper">SNIPER</button>
+
+          <!-- Game Mode Switch: VS BOT vs ONLINE 1V1 -->
+          <div class="game-mode-tabs" id="game-mode-tabs">
+            <button class="gmt-btn active" data-gm="bot" type="button">VS BOT</button>
+            <button class="gmt-btn" data-gm="online" type="button">ONLINE 1V1</button>
           </div>
-          <div class="loadout-note">+ Pistol • Katana • Grenade har doim mavjud</div>
-        </div>
 
-        <!-- Settings (Sensitivity & Volume) -->
-        <div class="settings-box">
-          <label class="setting-row" for="sens-slider">
-            <span class="setting-label">Sezgirlik (Sensitivity)</span>
-            <input id="sens-slider" class="setting-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
-            <span class="setting-val" id="sens-value">1.00x</span>
-          </label>
-          <label class="setting-row" for="vol-slider">
-            <span class="setting-label">Ovoz balandligi</span>
-            <input id="vol-slider" class="setting-slider" type="range" min="0" max="1" step="0.05" value="0.55" />
-            <span class="setting-val" id="vol-value">55%</span>
-          </label>
-        </div>
+          <!-- Difficulty Selector (VS BOT only) -->
+          <div class="field-group" id="diff-group">
+            <div class="field-label">BOT DARAJASI</div>
+            <div class="diff-selector" id="diff-selector">
+              <button class="diff-btn" data-diff="easy" type="button">OSON</button>
+              <button class="diff-btn active" data-diff="medium" type="button">O'RTA</button>
+              <button class="diff-btn" data-diff="hard" type="button">QIYIN</button>
+            </div>
+          </div>
 
-        <div class="controls-grid">
-          <div class="ctrl-item"><kbd>LMB</kbd><span>Otish / Zarba</span></div>
-          <div class="ctrl-item"><kbd>RMB</kbd><span>Sniper Scope / Dash</span></div>
-          <div class="ctrl-item"><kbd>1-6 / Scroll</kbd><span>Qurol tanlash</span></div>
-          <div class="ctrl-item"><kbd>R</kbd><span>Qayta o'qlash</span></div>
-          <div class="ctrl-item"><kbd>Shift + C</kbd><span>Slide boost</span></div>
-          <div class="ctrl-item"><kbd>Space</kbd><span>Sakrash</span></div>
-        </div>
+          <!-- Online 1v1 Lobby Panel (ONLINE only) -->
+          <div class="online-box hidden" id="online-box">
+            <input id="player-name-input" class="mp-input" type="text" maxlength="14" placeholder="Ismingiz (masalan: Ali)" />
+            <div class="mp-actions">
+              <button id="mp-quick-btn" class="mp-btn primary" type="button">TEZ O'YIN</button>
+              <button id="mp-create-btn" class="mp-btn" type="button">XONA YARATISH</button>
+            </div>
+            <div class="mp-join-row">
+              <input id="room-code-input" class="mp-input code" type="text" maxlength="4" placeholder="KOD" />
+              <button id="mp-join-btn" class="mp-btn" type="button">KIRISH</button>
+            </div>
+            <div class="mp-status" id="mp-status">Xona yarating yoki kod orqali kiring</div>
+            <div class="mp-room-pill hidden" id="mp-room-pill">
+              <span>XONA KODI: <strong id="mp-room-code">----</strong></span>
+              <button id="mp-copy-btn" class="mp-copy-btn" type="button">NUSXA</button>
+              <button id="mp-leave-btn" class="mp-copy-btn danger" type="button">CHIQISH</button>
+            </div>
+          </div>
 
-        <button id="play-btn" class="play-btn">O'YNASH</button>
-        <button id="restart-btn" class="secondary-btn hidden">YANGI O'YIN</button>
-        <p class="hint">Sichqonchani qulflash uchun tugmani bosing</p>
+          <!-- Active Selection Summary -->
+          <div class="summary-bar" id="summary-bar">
+            <span class="summary-chip" id="sum-map">ARENA</span>
+            <span class="summary-chip" id="sum-mode">6 TA QUROL</span>
+            <span class="summary-chip" id="sum-primary">RIFLE</span>
+          </div>
+        </section>
+
+        <!-- TAB 2: MAPS & LOADOUT -->
+        <section class="tab-pane" data-pane="loadout">
+          <div class="field-group">
+            <div class="field-label">XARITA TANLASH</div>
+            <div class="map-selector" id="map-selector">
+              <button class="map-btn active" data-map="arena" type="button">
+                <strong>ARENA</strong>
+                <small>Klassik stadion</small>
+              </button>
+              <button class="map-btn" data-map="docks" type="button">
+                <strong>DOCKS</strong>
+                <small>Bandargoh &amp; konteyner</small>
+              </button>
+              <button class="map-btn" data-map="crossroads" type="button">
+                <strong>CROSSROADS</strong>
+                <small>4 tomonlama minora</small>
+              </button>
+              <button class="map-btn" data-map="big_arena" type="button">
+                <strong>BIG ARENA</strong>
+                <small>Katta sniper arena</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="loadout-box" id="loadout-box">
+            <div class="loadout-head">
+              <span class="setting-label">QUROL REJIMI</span>
+              <div class="mode-toggle" id="mode-toggle">
+                <button class="mode-btn active" data-mode="all" type="button">6 TA (HAMMASI)</button>
+                <button class="mode-btn" data-mode="classic" type="button">4 TA (KLASSIK)</button>
+              </div>
+            </div>
+            <div class="field-label" style="text-align:left;">ASOSIY QUROL (SLOT 1)</div>
+            <div class="primary-row" id="primary-selector">
+              <button class="prim-btn active" data-prim="rifle" type="button">ASSAULT RIFLE</button>
+              <button class="prim-btn" data-prim="shotgun" type="button">SHOTGUN</button>
+              <button class="prim-btn" data-prim="sniper" type="button">SNIPER</button>
+            </div>
+            <div class="loadout-note">+ Pistol • Katana • Grenade har doim mavjud</div>
+          </div>
+        </section>
+
+        <!-- TAB 3: SETTINGS -->
+        <section class="tab-pane" data-pane="settings">
+          <div class="settings-box">
+            <label class="setting-row" for="sens-slider">
+              <span class="setting-label">Sezgirlik (Sensitivity)</span>
+              <input id="sens-slider" class="setting-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
+              <span class="setting-val" id="sens-value">1.00x</span>
+            </label>
+            <label class="setting-row" for="ads-sens-slider">
+              <span class="setting-label">Scope sezgirligi</span>
+              <input id="ads-sens-slider" class="setting-slider" type="range" min="0.2" max="1.0" step="0.02" value="0.42" />
+              <span class="setting-val" id="ads-sens-value">0.42x</span>
+            </label>
+            <label class="setting-row" for="vol-slider">
+              <span class="setting-label">Ovoz balandligi</span>
+              <input id="vol-slider" class="setting-slider" type="range" min="0" max="1" step="0.05" value="0.55" />
+              <span class="setting-val" id="vol-value">55%</span>
+            </label>
+            <label class="setting-row" for="fov-slider">
+              <span class="setting-label">Ko'rish burchagi (FOV)</span>
+              <input id="fov-slider" class="setting-slider" type="range" min="65" max="105" step="1" value="78" />
+              <span class="setting-val" id="fov-value">78°</span>
+            </label>
+          </div>
+          <button id="reset-settings-btn" class="reset-btn" type="button">STANDARTGA QAYTARISH</button>
+        </section>
+
+        <!-- TAB 4: CONTROLS -->
+        <section class="tab-pane" data-pane="controls">
+          <div class="controls-grid">
+            <div class="ctrl-item"><kbd>WASD</kbd><span>Harakatlanish</span></div>
+            <div class="ctrl-item"><kbd>Mouse</kbd><span>Kamera</span></div>
+            <div class="ctrl-item"><kbd>LMB</kbd><span>Otish / Zarba</span></div>
+            <div class="ctrl-item"><kbd>RMB</kbd><span>Sniper Scope / Dash</span></div>
+            <div class="ctrl-item"><kbd>1-6 / Scroll</kbd><span>Qurol almashtirish</span></div>
+            <div class="ctrl-item"><kbd>R</kbd><span>Qayta o'qlash</span></div>
+            <div class="ctrl-item"><kbd>Shift + C</kbd><span>Slide boost</span></div>
+            <div class="ctrl-item"><kbd>Space</kbd><span>Sakrash</span></div>
+            <div class="ctrl-item"><kbd>ESC</kbd><span>Pauza / Sozlamalar</span></div>
+            <div class="ctrl-item"><kbd>Ctrl</kbd><span>O'tirish</span></div>
+          </div>
+        </section>
+
+        <!-- Persistent Action Footer -->
+        <div class="panel-footer">
+          <button id="play-btn" class="play-btn" type="button">O'YNASH</button>
+          <button id="restart-btn" class="secondary-btn hidden" type="button">YANGI O'YIN</button>
+          <p class="hint">Sichqonchani qulflash uchun tugmani bosing</p>
+        </div>
       </div>
     </div>
 

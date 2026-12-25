@@ -269,10 +269,12 @@ export class WeaponManager {
     if (!silent) this.audio.playSwitch();
   }
 
+  public adsSensMult = 0.42;
+
   private setScoped(val: boolean): void {
     this.scoped = val && WEAPONS[this.activeId].adsFov !== undefined;
     this.player.setFovOverride(this.scoped ? WEAPONS[this.activeId].adsFov! : null);
-    this.player.sensScale = this.scoped ? 0.42 : 1.0;
+    this.player.sensScale = this.scoped ? this.adsSensMult : 1.0;
     this.rigs[this.activeId].root.visible = !this.scoped;
   }
 

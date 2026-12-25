@@ -7,6 +7,14 @@ import { NetClient, type ServerMsg } from './net';
 import { PlayerController } from './player';
 import { MiniRadar } from './radar';
 import { RemotePlayer } from './remotePlayer';
+import {
+  BASE_SENSITIVITY,
+  DEFAULT_SETTINGS,
+  loadSettings as readStoredSettings,
+  saveSettings as writeStoredSettings,
+  type LoadoutMode,
+  type PrimaryId,
+} from './settings';
 import { createSkyTexture } from './textures';
 import type { ArenaData, MapId, MoveState } from './types';
 import { DIFFICULTIES, WEAPON_ORDER, WEAPONS, type Difficulty, type WeaponId } from './weapons/config';
@@ -38,6 +46,11 @@ export interface GameHudRefs {
   statAccuracy: HTMLElement;
   statDamage: HTMLElement;
   diffSelector: HTMLElement;
+  diffGroup: HTMLElement;
+  menuNav: HTMLElement;
+  sumMap: HTMLElement;
+  sumMode: HTMLElement;
+  sumPrimary: HTMLElement;
   mapSelector: HTMLElement;
   mapBadge: HTMLElement;
   gameModeTabs: HTMLElement;
@@ -89,14 +102,14 @@ export interface GameHudRefs {
   scopeHint: HTMLElement;
   sensSlider: HTMLInputElement;
   sensValue: HTMLElement;
+  adsSensSlider: HTMLInputElement;
+  adsSensValue: HTMLElement;
   volSlider: HTMLInputElement;
   volValue: HTMLElement;
+  fovSlider: HTMLInputElement;
+  fovValue: HTMLElement;
+  resetSettingsBtn: HTMLButtonElement;
 }
-
-const BASE_SENSITIVITY = 0.0022;
-const SETTINGS_KEY = 'rivals3d_settings';
-type LoadoutMode = 'all' | 'classic';
-type PrimaryId = 'rifle' | 'shotgun' | 'sniper';
 
 export class RivalsGame {
   private readonly renderer: THREE.WebGLRenderer;
@@ -344,58 +357,58 @@ export class RivalsGame {
     this.refs.primarySelector.querySelectorAll<HTMLButtonElement>('.prim-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.prim === this.primaryWeapon);
     });
+    this.updateSummaryBar();
+  }
+
+  private updateSummaryBar(): void {
+    this.refs.sumMap.textContent = MAP_NAMES[this.currentMapId];
+    this.refs.sumMode.textContent = this.loadoutMode === 'classic' ? '4 TA QUROL' : '6 TA QUROL';
+    this.refs.sumPrimary.textContent = WEAPONS[this.primaryWeapon].shortName;
+  }
+
+  private switchMenuTab(tab: string): void {
+    this.refs.menuNav.querySelectorAll<HTMLButtonElement>('.menu-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+    this.refs.overlay.querySelectorAll<HTMLElement>('.tab-pane').forEach((pane) => {
+      pane.classList.toggle('active', pane.dataset.pane === tab);
+    });
   }
 
   private loadSettings(): void {
-    let sens = 1.0;
-    let vol = 0.55;
-    try {
-      const raw = localStorage.getItem(SETTINGS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as {
-          sens?: number;
-          vol?: number;
-          mode?: LoadoutMode;
-          primary?: PrimaryId;
-          mapId?: MapId;
-        };
-        if (typeof parsed.sens === 'number' && Number.isFinite(parsed.sens)) {
-          sens = Math.min(3.0, Math.max(0.2, parsed.sens));
-        }
-        if (typeof parsed.vol === 'number' && Number.isFinite(parsed.vol)) {
-          vol = Math.min(1.0, Math.max(0.0, parsed.vol));
-        }
-        if (parsed.mode === 'all' || parsed.mode === 'classic') {
-          this.loadoutMode = parsed.mode;
-        }
-        if (parsed.primary === 'rifle' || parsed.primary === 'shotgun' || parsed.primary === 'sniper') {
-          this.primaryWeapon = parsed.primary;
-        }
-        if (isValidMapId(parsed.mapId) && parsed.mapId !== this.currentMapId) {
-          this.switchMap(parsed.mapId, false);
-        }
-      }
-    } catch {
-      // Ignore storage errors
+    const s = readStoredSettings();
+    this.loadoutMode = s.mode;
+    this.primaryWeapon = s.primary;
+    this.bot.difficulty = s.difficulty;
+    this.syncDifficultyButtons();
+    if (s.mapId !== this.currentMapId) {
+      this.switchMap(s.mapId, false);
     }
-    this.applySensitivity(sens);
-    this.applyVolume(vol);
+    this.applySensitivity(s.sens);
+    this.applyAdsSensitivity(s.adsSens);
+    this.applyVolume(s.volume);
+    this.applyFov(s.fov);
   }
 
   private saveSettings(): void {
-    try {
-      localStorage.setItem(
-        SETTINGS_KEY,
-        JSON.stringify({
-          sens: Number(this.refs.sensSlider.value),
-          vol: Number(this.refs.volSlider.value),
-          mode: this.loadoutMode,
-          primary: this.primaryWeapon,
-          mapId: this.currentMapId,
-        })
-      );
-    } catch {
-      // Ignore storage errors
+    writeStoredSettings({
+      sens: Number(this.refs.sensSlider.value),
+      adsSens: Number(this.refs.adsSensSlider.value),
+      volume: Number(this.refs.volSlider.value),
+      fov: Number(this.refs.fovSlider.value),
+      mode: this.loadoutMode,
+      primary: this.primaryWeapon,
+      mapId: this.currentMapId,
+      difficulty: this.bot.difficulty,
+    });
+  }
+
+  private syncDifficultyButtons(): void {
+    this.refs.diffSelector.querySelectorAll<HTMLButtonElement>('.diff-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.diff === this.bot.difficulty);
+    });
+    if (this.gameMode === 'bot') {
+      this.refs.diffLabel.textContent = DIFFICULTIES[this.bot.difficulty].label;
     }
   }
 
@@ -421,6 +434,7 @@ export class RivalsGame {
     this.refs.mapSelector.querySelectorAll<HTMLButtonElement>('.map-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.map === this.currentMapId);
     });
+    this.updateSummaryBar();
   }
 
   private switchMap(id: MapId, save = true): void {
@@ -451,10 +465,24 @@ export class RivalsGame {
     this.refs.sensValue.textContent = `${mult.toFixed(2)}x`;
   }
 
+  private applyAdsSensitivity(mult: number): void {
+    this.weapons.adsSensMult = mult;
+    this.refs.adsSensSlider.value = mult.toFixed(2);
+    this.refs.adsSensValue.textContent = `${mult.toFixed(2)}x`;
+  }
+
   private applyVolume(vol: number): void {
     this.audio.volume = vol;
     this.refs.volSlider.value = vol.toFixed(2);
     this.refs.volValue.textContent = `${Math.round(vol * 100)}%`;
+  }
+
+  private applyFov(fov: number): void {
+    this.player.baseFov = fov;
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+    this.refs.fovSlider.value = String(Math.round(fov));
+    this.refs.fovValue.textContent = `${Math.round(fov)}°`;
   }
 
   private bindEvents(): void {
@@ -463,12 +491,35 @@ export class RivalsGame {
     this.refs.playBtn.addEventListener('click', this.onPlayClick);
     this.refs.restartBtn.addEventListener('click', this.onRestartClick);
 
+    // Primary navigation tabs
+    this.refs.menuNav.querySelectorAll<HTMLButtonElement>('.menu-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.tab) this.switchMenuTab(btn.dataset.tab);
+      });
+    });
+
+    // Settings sliders
     this.refs.sensSlider.addEventListener('input', () => {
       this.applySensitivity(Number(this.refs.sensSlider.value));
       this.saveSettings();
     });
+    this.refs.adsSensSlider.addEventListener('input', () => {
+      this.applyAdsSensitivity(Number(this.refs.adsSensSlider.value));
+      this.saveSettings();
+    });
     this.refs.volSlider.addEventListener('input', () => {
       this.applyVolume(Number(this.refs.volSlider.value));
+      this.saveSettings();
+    });
+    this.refs.fovSlider.addEventListener('input', () => {
+      this.applyFov(Number(this.refs.fovSlider.value));
+      this.saveSettings();
+    });
+    this.refs.resetSettingsBtn.addEventListener('click', () => {
+      this.applySensitivity(DEFAULT_SETTINGS.sens);
+      this.applyAdsSensitivity(DEFAULT_SETTINGS.adsSens);
+      this.applyVolume(DEFAULT_SETTINGS.volume);
+      this.applyFov(DEFAULT_SETTINGS.fov);
       this.saveSettings();
     });
 
@@ -493,11 +544,10 @@ export class RivalsGame {
     const diffBtns = this.refs.diffSelector.querySelectorAll<HTMLButtonElement>('.diff-btn');
     diffBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        diffBtns.forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
         const diff = (btn.dataset.diff ?? 'medium') as Difficulty;
         this.bot.difficulty = diff;
-        this.refs.diffLabel.textContent = DIFFICULTIES[diff].label;
+        this.syncDifficultyButtons();
+        this.saveSettings();
       });
     });
 
@@ -556,7 +606,7 @@ export class RivalsGame {
 
     if (mode === 'online') {
       this.refs.onlineBox.classList.remove('hidden');
-      this.refs.diffSelector.classList.add('hidden');
+      this.refs.diffGroup.classList.add('hidden');
       this.refs.diffLabel.textContent = 'ONLINE';
       this.bot.group.visible = false;
       this.remotePlayer.group.visible = true;
@@ -571,7 +621,7 @@ export class RivalsGame {
       this.refs.onlineBox.classList.add('hidden');
       this.refs.pingCounter.classList.add('hidden');
       this.refs.mpRoomPill.classList.add('hidden');
-      this.refs.diffSelector.classList.remove('hidden');
+      this.refs.diffGroup.classList.remove('hidden');
       this.refs.diffLabel.textContent = DIFFICULTIES[this.bot.difficulty].label;
       this.bot.group.visible = true;
       this.remotePlayer.group.visible = false;
@@ -1037,14 +1087,16 @@ export class RivalsGame {
       this.refs.overlay.classList.remove('hidden');
 
       if (this.phase === 'match_end') {
+        this.switchMenuTab('play');
         this.openMatchEndOverlay();
       } else if (this.phase !== 'menu') {
+        this.switchMenuTab('play');
         this.refs.overlayTag.textContent = 'PAUZA';
         this.refs.overlayTitle.innerHTML = 'RIVALS<span>3D</span>';
         this.refs.overlaySubtitle.textContent =
-          "O'yin to'xtatilgan. Davom etish uchun tugmani bosing yoki yangi o'yin boshlang.";
+          "O'yin to'xtatilgan. Sozlamalarni o'zgartiring yoki davom eting.";
         this.refs.statsRow.classList.add('hidden');
-        this.refs.diffSelector.classList.toggle('hidden', this.gameMode === 'online');
+        this.refs.diffGroup.classList.toggle('hidden', this.gameMode === 'online');
         this.refs.playBtn.textContent = 'DAVOM ETISH';
         this.refs.restartBtn.classList.toggle('hidden', this.gameMode === 'online');
       }

@@ -25,9 +25,7 @@ const GROUND_ACCEL = 62;
 const GROUND_FRICTION = 11;
 const AIR_ACCEL = 22;
 
-const BASE_FOV = 78;
-const SPRINT_FOV = 86;
-const SLIDE_FOV = 93;
+const BASE_FOV_DEFAULT = 78;
 
 export class PlayerController {
   public position = new THREE.Vector3();
@@ -36,6 +34,7 @@ export class PlayerController {
   public pitch = 0;
   public sensitivity = 0.0022;
   public sensScale = 1.0;
+  public baseFov = BASE_FOV_DEFAULT;
 
   private grounded = false;
   private coyoteTimer = 0;
@@ -391,10 +390,10 @@ export class PlayerController {
       this.fovOverride !== null
         ? this.fovOverride
         : this.sliding
-          ? SLIDE_FOV
+          ? this.baseFov + 15
           : finalSpeed > WALK_SPEED + 1.2
-            ? SPRINT_FOV
-            : BASE_FOV;
+            ? this.baseFov + 8
+            : this.baseFov;
     this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-14 * dt));
     this.camera.updateProjectionMatrix();
 
