@@ -42,6 +42,44 @@ body {
   display: none !important;
 }
 
+/* Tap-to-resume landscape overlay (after phone lock/unlock) */
+.resume-landscape {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: none;
+  background: rgba(5, 9, 18, 0.88);
+  color: #f8fafc;
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.resume-landscape .rl-icon {
+  font-size: 46px;
+  line-height: 1;
+  color: var(--accent-cyan);
+}
+
+.resume-landscape .rl-title {
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: var(--accent-amber);
+}
+
+.resume-landscape .rl-sub {
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(248, 250, 252, 0.78);
+}
+
 /* Damage Vignette */
 .damage-vignette {
   position: fixed;

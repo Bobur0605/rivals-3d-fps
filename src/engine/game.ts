@@ -83,6 +83,7 @@ export interface GameHudRefs {
   restartBtn: HTMLButtonElement;
   fpsCounter: HTMLElement;
   perfDiag: HTMLElement;
+  resumeLandscape: HTMLElement;
   diffLabel: HTMLElement;
   playerScore: HTMLElement;
   botScore: HTMLElement;
@@ -916,6 +917,7 @@ export class RivalsGame {
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.onFullscreenChange);
     this.refs.playBtn.addEventListener('click', this.onPlayClick);
     this.refs.restartBtn.addEventListener('click', this.onRestartClick);
 
@@ -1090,13 +1092,33 @@ export class RivalsGame {
             this.activateTouchUi();
           }
         }
-        if (this.needsOrientationRelock && this.isLocked && this.useTouch() && !this.touch.isEditing()) {
-          this.needsOrientationRelock = false;
-          this.requestLandscapeFullscreen();
-        }
       },
       { passive: true }
     );
+
+    // Tap-to-resume overlay: 'click' carries real user activation required by fullscreen API
+    this.refs.resumeLandscape.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.hideRelockPrompt();
+      this.requestLandscapeFullscreen();
+    });
+
+    // Backup: pointerup / touchend (capture phase, before touch controls stopPropagation)
+    const relockOnGesture = () => {
+      if (!this.needsOrientationRelock || !this.isLocked || !this.useTouch() || this.touch.isEditing()) return;
+      this.hideRelockPrompt();
+      this.requestLandscapeFullscreen();
+    };
+    window.addEventListener('pointerup', relockOnGesture, { capture: true, passive: true });
+    window.addEventListener('touchend', relockOnGesture, { capture: true, passive: true });
+
+    // If orientation flips to portrait mid-game while still fullscreen, re-apply lock
+    screen.orientation?.addEventListener?.('change', () => {
+      if (this.isLocked && this.useTouch() && this.isFullscreenActive()) {
+        this.tryLockLandscapeOnly();
+      }
+    });
 
     this.refs.modeToggle.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1472,7 +1494,7 @@ export class RivalsGame {
   private enterPlaySession(): void {
     if (this.useTouch()) {
       this.isLocked = true;
-      this.needsOrientationRelock = false;
+      this.hideRelockPrompt();
       this.refs.overlay.classList.add('hidden');
       this.refs.hud.classList.remove('hidden');
       this.refs.worldUi.classList.remove('hidden');
@@ -1771,23 +1793,51 @@ export class RivalsGame {
     this.renderer.setSize(w, h);
   };
 
+  private isFullscreenActive(): boolean {
+    const d = document as Document & { webkitFullscreenElement?: Element | null };
+    return Boolean(document.fullscreenElement || d.webkitFullscreenElement);
+  }
+
+  private isFullscreenSupported(): boolean {
+    const d = document as Document & { webkitFullscreenEnabled?: boolean };
+    return Boolean(document.fullscreenEnabled || d.webkitFullscreenEnabled);
+  }
+
+  private showRelockPrompt(): void {
+    if (!this.isLocked || !this.useTouch() || this.touch.isEditing()) return;
+    // iPhone Safari has no fullscreen API — rely on the rotate hint there instead
+    if (!this.isFullscreenSupported()) return;
+    this.needsOrientationRelock = true;
+    this.player.clearInputs();
+    this.weapons.clearInput();
+    this.refs.resumeLandscape.classList.remove('hidden');
+  }
+
+  private hideRelockPrompt(): void {
+    this.needsOrientationRelock = false;
+    this.refs.resumeLandscape.classList.add('hidden');
+  }
+
   private readonly onVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') {
       this.player.clearInputs();
+      this.weapons.clearInput();
       return;
     }
     if (this.isLocked && this.useTouch()) {
       this.tryLockLandscapeOnly();
-      if (!document.fullscreenElement || window.innerHeight > window.innerWidth) {
-        this.needsOrientationRelock = true;
+      if (!this.isFullscreenActive()) {
+        this.showRelockPrompt();
       }
     }
   };
 
   private readonly onFullscreenChange = (): void => {
-    if (!document.fullscreenElement && this.isLocked && this.useTouch()) {
-      this.needsOrientationRelock = true;
+    if (this.isFullscreenActive()) {
+      this.hideRelockPrompt();
       this.tryLockLandscapeOnly();
+    } else if (this.isLocked && this.useTouch()) {
+      this.showRelockPrompt();
     }
   };
 
@@ -1804,7 +1854,7 @@ export class RivalsGame {
   };
 
   private handleSessionPaused(): void {
-    this.needsOrientationRelock = false;
+    this.hideRelockPrompt();
     this.player.clearInputs();
     this.weapons.clearInput();
     this.touch.setVisible(false);
@@ -2214,6 +2264,7 @@ export class RivalsGame {
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.onFullscreenChange);
     this.refs.playBtn.removeEventListener('click', this.onPlayClick);
     this.refs.restartBtn.removeEventListener('click', this.onRestartClick);
     this.detachPlayerInput();
