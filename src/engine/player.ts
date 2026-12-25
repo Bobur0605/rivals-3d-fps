@@ -75,12 +75,16 @@ export class PlayerController {
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly arena: ArenaData;
+  private arena: ArenaData;
 
   constructor(camera: THREE.PerspectiveCamera, arena: ArenaData) {
     this.camera = camera;
     this.arena = arena;
     this.respawn(arena.playerSpawn);
+  }
+
+  public setArena(arena: ArenaData): void {
+    this.arena = arena;
   }
 
   public attachInput(): () => void {

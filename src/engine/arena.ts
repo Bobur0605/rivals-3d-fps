@@ -30,7 +30,7 @@ export function sampleRampHeight(ramp: RampSurface, x: number, z: number): numbe
   return ramp.lowY + t * (ramp.highY - ramp.lowY);
 }
 
-function buildWedgeGeometry(ramp: RampSurface): THREE.BufferGeometry {
+export function buildWedgeGeometry(ramp: RampSurface): THREE.BufferGeometry {
   const { minX, maxX, minZ, maxZ, lowY, highY, axis, direction } = ramp;
 
   // Height at each corner (x, z)
@@ -450,6 +450,32 @@ export function buildArena(): ArenaData {
   };
 
   return {
+    id: 'arena',
+    name: 'ARENA',
+    halfW: ARENA_HALF_W,
+    halfL: ARENA_HALF_L,
+    radarRange: 44,
+    radarFeatures: [
+      { minX: -9, maxX: 9, minZ: -7, maxZ: 7, fill: 'rgba(255, 212, 59, 0.16)', stroke: 'rgba(255, 212, 59, 0.45)' },
+      { minX: -26, maxX: -19, minZ: -14, maxZ: 14, fill: 'rgba(148, 163, 184, 0.16)' },
+      { minX: 19, maxX: 26, minZ: -14, maxZ: 14, fill: 'rgba(148, 163, 184, 0.16)' },
+    ],
+    atmosphere: {
+      skyTop: '#1d4ed8',
+      skyMid: '#38bdf8',
+      skyHorizon: '#bae6fd',
+      skyHaze: '#e0f2fe',
+      groundBounce: '#94a3b8',
+      fogColor: 0xbde3ff,
+      fogNear: 75,
+      fogFar: 195,
+      hemiSky: 0xdbeafe,
+      hemiGround: 0x64748b,
+      hemiIntensity: 0.98,
+      sunColor: 0xfffbeb,
+      sunIntensity: 1.45,
+      sunPos: [36, 58, 28],
+    },
     group,
     colliders,
     ramps,

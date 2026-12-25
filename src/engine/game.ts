@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildArena } from './arena';
+import { buildMap, isValidMapId, MAP_NAMES } from './maps';
 import { SoundEngine } from './audio';
 import { RivalBot } from './bot';
 import { EffectsManager } from './effects';
@@ -8,7 +8,7 @@ import { PlayerController } from './player';
 import { MiniRadar } from './radar';
 import { RemotePlayer } from './remotePlayer';
 import { createSkyTexture } from './textures';
-import type { ArenaData, MoveState } from './types';
+import type { ArenaData, MapId, MoveState } from './types';
 import { DIFFICULTIES, WEAPON_ORDER, WEAPONS, type Difficulty, type WeaponId } from './weapons/config';
 import { WeaponManager, type DamageEvent } from './weapons/manager';
 
@@ -38,6 +38,8 @@ export interface GameHudRefs {
   statAccuracy: HTMLElement;
   statDamage: HTMLElement;
   diffSelector: HTMLElement;
+  mapSelector: HTMLElement;
+  mapBadge: HTMLElement;
   gameModeTabs: HTMLElement;
   onlineBox: HTMLElement;
   playerNameInput: HTMLInputElement;
@@ -100,7 +102,11 @@ export class RivalsGame {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly arena: ArenaData;
+  private readonly skyMat: THREE.MeshBasicMaterial;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly sunLight: THREE.DirectionalLight;
+  private arena: ArenaData;
+  private currentMapId: MapId = 'arena';
   private readonly audio: SoundEngine;
   private readonly effects: EffectsManager;
   private readonly player: PlayerController;
@@ -171,36 +177,35 @@ export class RivalsGame {
     // Important: camera MUST be in the scene so weapon view-models attached to it render!
     this.scene.add(this.camera);
 
-    // Sky dome
-    const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(210, 32, 20),
-      new THREE.MeshBasicMaterial({ map: createSkyTexture(), side: THREE.BackSide, fog: false })
-    );
+    // Sky dome (texture swaps cleanly per map)
+    this.skyMat = new THREE.MeshBasicMaterial({ map: createSkyTexture(), side: THREE.BackSide, fog: false });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(235, 32, 20), this.skyMat);
     this.scene.add(sky);
 
-    // Bright daylight lighting
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 0.98);
-    this.scene.add(hemiLight);
+    // Bright daylight lighting (colors update per map)
+    this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 0.98);
+    this.scene.add(this.hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
-    sunLight.position.set(36, 58, 28);
-    sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(2048, 2048);
-    sunLight.shadow.camera.near = 10;
-    sunLight.shadow.camera.far = 160;
-    sunLight.shadow.camera.left = -48;
-    sunLight.shadow.camera.right = 48;
-    sunLight.shadow.camera.top = 48;
-    sunLight.shadow.camera.bottom = -48;
-    sunLight.shadow.bias = -0.0005;
-    this.scene.add(sunLight);
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
+    this.sunLight.position.set(36, 58, 28);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 200;
+    this.sunLight.shadow.camera.left = -64;
+    this.sunLight.shadow.camera.right = 64;
+    this.sunLight.shadow.camera.top = 64;
+    this.sunLight.shadow.camera.bottom = -64;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
 
     this.audio = new SoundEngine();
     this.effects = new EffectsManager(this.scene);
 
-    // Arena
-    this.arena = buildArena();
+    // Map (defaults to Arena; switchable live!)
+    this.arena = buildMap(this.currentMapId);
     this.scene.add(this.arena.group);
+    this.applyAtmosphere(this.arena);
 
     this.radar = new MiniRadar(refs.radarCanvas, this.arena);
 
@@ -275,6 +280,7 @@ export class RivalsGame {
     this.buildWeaponSlotsHud();
     this.loadSettings();
     this.applyLoadout();
+    this.syncMapButtons();
     this.bindEvents();
     this.updateScoreboard();
 
@@ -351,6 +357,7 @@ export class RivalsGame {
           vol?: number;
           mode?: LoadoutMode;
           primary?: PrimaryId;
+          mapId?: MapId;
         };
         if (typeof parsed.sens === 'number' && Number.isFinite(parsed.sens)) {
           sens = Math.min(3.0, Math.max(0.2, parsed.sens));
@@ -363,6 +370,9 @@ export class RivalsGame {
         }
         if (parsed.primary === 'rifle' || parsed.primary === 'shotgun' || parsed.primary === 'sniper') {
           this.primaryWeapon = parsed.primary;
+        }
+        if (isValidMapId(parsed.mapId) && parsed.mapId !== this.currentMapId) {
+          this.switchMap(parsed.mapId, false);
         }
       }
     } catch {
@@ -381,11 +391,58 @@ export class RivalsGame {
           vol: Number(this.refs.volSlider.value),
           mode: this.loadoutMode,
           primary: this.primaryWeapon,
+          mapId: this.currentMapId,
         })
       );
     } catch {
       // Ignore storage errors
     }
+  }
+
+  private applyAtmosphere(arena: ArenaData): void {
+    const a = arena.atmosphere;
+    this.scene.fog = new THREE.Fog(a.fogColor, a.fogNear, a.fogFar);
+    const oldMap = this.skyMat.map;
+    this.skyMat.map = createSkyTexture(a.skyTop, a.skyMid, a.skyHorizon, a.skyHaze, a.groundBounce);
+    this.skyMat.needsUpdate = true;
+    oldMap?.dispose();
+
+    this.hemiLight.color.setHex(a.hemiSky);
+    this.hemiLight.groundColor.setHex(a.hemiGround);
+    this.hemiLight.intensity = a.hemiIntensity;
+
+    this.sunLight.color.setHex(a.sunColor);
+    this.sunLight.intensity = a.sunIntensity;
+    this.sunLight.position.set(a.sunPos[0], a.sunPos[1], a.sunPos[2]);
+  }
+
+  private syncMapButtons(): void {
+    this.refs.mapBadge.textContent = MAP_NAMES[this.currentMapId];
+    this.refs.mapSelector.querySelectorAll<HTMLButtonElement>('.map-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.map === this.currentMapId);
+    });
+  }
+
+  private switchMap(id: MapId, save = true): void {
+    if (id === this.currentMapId && this.arena.id === id) return;
+    this.currentMapId = id;
+    this.scene.remove(this.arena.group);
+
+    this.arena = buildMap(id);
+    this.scene.add(this.arena.group);
+    this.applyAtmosphere(this.arena);
+
+    this.player.setArena(this.arena);
+    this.bot.setArena(this.arena);
+    this.weapons.setArena(this.arena);
+    this.radar.setArena(this.arena);
+
+    this.player.respawn(this.arena.playerSpawn);
+    this.bot.reset(this.arena.botSpawn);
+    this.remotePlayer.reset(this.arena.botSpawn);
+    this.effects.clear();
+    this.syncMapButtons();
+    if (save) this.saveSettings();
   }
 
   private applySensitivity(mult: number): void {
@@ -441,6 +498,20 @@ export class RivalsGame {
         const diff = (btn.dataset.diff ?? 'medium') as Difficulty;
         this.bot.difficulty = diff;
         this.refs.diffLabel.textContent = DIFFICULTIES[diff].label;
+      });
+    });
+
+    // Map selector buttons
+    this.refs.mapSelector.querySelectorAll<HTMLButtonElement>('.map-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = btn.dataset.map;
+        if (!isValidMapId(m)) return;
+        this.switchMap(m);
+        if (this.gameMode === 'online' && this.net.roomCode) {
+          this.net.send({ type: 'set_map', mapId: m });
+        } else if (this.phase !== 'menu') {
+          this.startNewMatch();
+        }
       });
     });
 
@@ -539,7 +610,7 @@ export class RivalsGame {
         name: this.localName,
       });
     } else {
-      this.net.send({ type: action, name: this.localName });
+      this.net.send({ type: action, name: this.localName, mapId: this.currentMapId });
     }
   }
 
@@ -550,6 +621,9 @@ export class RivalsGame {
     }
 
     if (msg.type === 'room_joined') {
+      if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
+        this.switchMap(msg.mapId, false);
+      }
       this.refs.mpRoomPill.classList.remove('hidden');
       this.refs.mpRoomCode.textContent = msg.code;
       this.refs.mpStatus.textContent = `Raqib kutilmoqda... Kodni do'stingizga yuboring: ${msg.code}`;
@@ -557,7 +631,17 @@ export class RivalsGame {
       return;
     }
 
+    if (msg.type === 'map_changed') {
+      if (isValidMapId(msg.mapId)) {
+        this.switchMap(msg.mapId, false);
+      }
+      return;
+    }
+
     if (msg.type === 'match_ready') {
+      if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
+        this.switchMap(msg.mapId, false);
+      }
       this.onlineMatchActive = true;
       this.opponentName = msg.names[1 - this.net.slot] || 'RAQIB';
       this.remotePlayer.displayName = this.opponentName;
@@ -579,6 +663,9 @@ export class RivalsGame {
     }
 
     if (msg.type === 'round_start') {
+      if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
+        this.switchMap(msg.mapId, false);
+      }
       this.roundNumber = msg.round;
       this.playerScore = msg.scores[this.net.slot];
       this.botScore = msg.scores[1 - this.net.slot];
@@ -1019,12 +1106,15 @@ export class RivalsGame {
     }
 
     if (this.phase === 'menu') {
-      // Gentle cinematic preview orbit
+      // Gentle cinematic preview orbit scaled to active map size
       const angle = this.elapsed * 0.14;
+      const rx = this.arena.halfW * 1.12;
+      const rz = this.arena.halfL * 0.95;
+      const h = Math.max(15, this.arena.halfL * 0.42);
       this.camera.position.set(
-        Math.sin(angle) * 32,
-        16 + Math.sin(angle * 2) * 1.5,
-        Math.cos(angle) * 36
+        Math.sin(angle) * rx,
+        h + Math.sin(angle * 2) * 1.5,
+        Math.cos(angle) * rz
       );
       this.camera.lookAt(0, 3.2, 0);
       this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);

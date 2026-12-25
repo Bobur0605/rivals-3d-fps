@@ -1,5 +1,33 @@
 import type * as THREE from 'three';
 
+export type MapId = 'arena' | 'docks' | 'crossroads' | 'big_arena';
+
+export interface MapAtmosphere {
+  skyTop: string;
+  skyMid: string;
+  skyHorizon: string;
+  skyHaze: string;
+  groundBounce: string;
+  fogColor: number;
+  fogNear: number;
+  fogFar: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  sunColor: number;
+  sunIntensity: number;
+  sunPos: [number, number, number];
+}
+
+export interface RadarRect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  fill: string;
+  stroke?: string;
+}
+
 export interface BoxCollider {
   minX: number;
   maxX: number;
@@ -40,6 +68,13 @@ export interface SpawnPoint {
 }
 
 export interface ArenaData {
+  id: MapId;
+  name: string;
+  halfW: number;
+  halfL: number;
+  radarRange: number;
+  radarFeatures: RadarRect[];
+  atmosphere: MapAtmosphere;
   group: THREE.Group;
   colliders: BoxCollider[];
   ramps: RampSurface[];

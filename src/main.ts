@@ -15,6 +15,8 @@ new RivalsGame(canvas, {
   statAccuracy: document.getElementById('stat-accuracy')!,
   statDamage: document.getElementById('stat-damage')!,
   diffSelector: document.getElementById('diff-selector')!,
+  mapSelector: document.getElementById('map-selector')!,
+  mapBadge: document.getElementById('map-badge')!,
   gameModeTabs: document.getElementById('game-mode-tabs')!,
   onlineBox: document.getElementById('online-box')!,
   playerNameInput: document.getElementById('player-name-input') as HTMLInputElement,

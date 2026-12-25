@@ -12,6 +12,8 @@ const PORT = Number(process.env.PORT || 3001);
 const TARGET_ROUNDS = 5;
 const MAX_HP = 100;
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const VALID_MAPS = ['arena', 'docks', 'crossroads', 'big_arena'];
+const cleanMapId = (id) => (VALID_MAPS.includes(id) ? id : 'arena');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -143,6 +145,7 @@ function startRound(room) {
     round: room.round,
     scores: [room.players[0]?.score ?? 0, room.players[1]?.score ?? 0],
     countdownMs: 2600,
+    mapId: room.mapId || 'arena',
   });
 
   room.countdownTimer = setTimeout(() => {
@@ -239,6 +242,7 @@ function joinRoom(ws, room, name) {
     code: room.code,
     slot,
     name: cleanName,
+    mapId: room.mapId || 'arena',
   });
 
   // Notify both players if room is now full
@@ -251,6 +255,7 @@ function joinRoom(ws, room, name) {
       type: 'match_ready',
       code: room.code,
       names: [room.players[0].name, room.players[1].name],
+      mapId: room.mapId || 'arena',
     });
 
     setTimeout(() => {
@@ -285,6 +290,7 @@ wss.on('connection', (ws) => {
       const code = generateCode();
       const room = {
         code,
+        mapId: cleanMapId(msg.mapId),
         players: [null, null],
         round: 1,
         phase: 'waiting',
@@ -326,6 +332,7 @@ wss.on('connection', (ws) => {
         const code = generateCode();
         openRoom = {
           code,
+          mapId: cleanMapId(msg.mapId),
           players: [null, null],
           round: 1,
           phase: 'waiting',
@@ -348,6 +355,12 @@ wss.on('connection', (ws) => {
     const room = rooms.get(code);
     if (!room) return;
     const slot = ws.slot;
+
+    if (msg.type === 'set_map' && room.phase !== 'playing') {
+      room.mapId = cleanMapId(msg.mapId);
+      broadcast(room, { type: 'map_changed', mapId: room.mapId });
+      return;
+    }
 
     if (msg.type === 'state') {
       // Relay movement snapshot to opponent

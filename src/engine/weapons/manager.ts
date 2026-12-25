@@ -78,7 +78,7 @@ export class WeaponManager {
 
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly arena: ArenaData;
+  private arena: ArenaData;
   private readonly effects: EffectsManager;
   private readonly audio: SoundEngine;
   private readonly player: PlayerController;
@@ -165,6 +165,10 @@ export class WeaponManager {
 
   public setTarget(target: CombatTarget): void {
     this.bot = target;
+  }
+
+  public setArena(arena: ArenaData): void {
+    this.arena = arena;
   }
 
   public spawnRemoteGrenade(posArr: [number, number, number], velArr: [number, number, number]): void {

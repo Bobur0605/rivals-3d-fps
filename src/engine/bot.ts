@@ -54,10 +54,14 @@ export class RivalBot {
   private readonly rightLeg: THREE.Group;
   private readonly headGroup: THREE.Group;
   private readonly muzzlePoint = new THREE.Vector3();
-  private readonly arena: ArenaData;
+  private arena: ArenaData;
 
   private lastKnownPlayerPos = new THREE.Vector3();
   private hasSeenOnce = false;
+
+  public setArena(arena: ArenaData): void {
+    this.arena = arena;
+  }
 
   constructor(arena: ArenaData) {
     this.arena = arena;

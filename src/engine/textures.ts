@@ -193,25 +193,114 @@ export function createRampTexture(baseColor: string, stripeColor: string): THREE
 }
 
 /**
- * Bright sunny daylight sky dome gradient
+ * Corrugated shipping container texture for Docks map
  */
-export function createSkyTexture(): THREE.CanvasTexture {
+export function createContainerTexture(baseColor: string, ribColor: string): THREE.CanvasTexture {
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+
+  ctx.fillStyle = baseColor;
+  ctx.fillRect(0, 0, size, size);
+
+  // Vertical steel ribs
+  ctx.fillStyle = ribColor;
+  for (let x = 10; x < size - 10; x += 22) {
+    ctx.fillRect(x, 18, 9, size - 36);
+  }
+
+  // Highlight stripe along top/bottom frame
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, size - 14, size - 14);
+
+  // Subtle stencil mark
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  ctx.fillRect(28, 36, 52, 10);
+  ctx.fillRect(28, 52, 34, 6);
+
+  return configureTexture(canvas, 1, 1);
+}
+
+/**
+ * Weathered timber plank deck texture for Docks pier
+ */
+export function createWoodDeckTexture(repeatX: number, repeatY: number): THREE.CanvasTexture {
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+
+  ctx.fillStyle = '#8b6f4e';
+  ctx.fillRect(0, 0, size, size);
+
+  const plankH = 32;
+  for (let y = 0; y < size; y += plankH) {
+    const shade = (y / plankH) % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, y, size, plankH - 2);
+
+    ctx.fillStyle = 'rgba(40,24,10,0.45)';
+    ctx.fillRect(0, y + plankH - 2, size, 2);
+
+    // Occasional plank seam
+    const seamX = ((y * 3 + 50) % (size - 40)) + 20;
+    ctx.fillRect(seamX, y, 2, plankH);
+  }
+
+  return configureTexture(canvas, repeatX, repeatY);
+}
+
+/**
+ * Grass / stone tile texture for Crossroads map
+ */
+export function createGrassTexture(repeatX: number, repeatY: number): THREE.CanvasTexture {
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+
+  ctx.fillStyle = '#4ade80';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(0, 0, size / 2, size / 2);
+  ctx.fillRect(size / 2, size / 2, size / 2, size / 2);
+
+  // Classic Roblox stud circles
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  for (let gx = 0; gx < 4; gx++) {
+    for (let gy = 0; gy < 4; gy++) {
+      ctx.beginPath();
+      ctx.arc(gx * 64 + 32, gy * 64 + 32, 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  return configureTexture(canvas, repeatX, repeatY);
+}
+
+/**
+ * Sky dome gradient supporting custom per-map atmospheres
+ */
+export function createSkyTexture(
+  skyTop = '#1d4ed8',
+  skyMid = '#38bdf8',
+  skyHorizon = '#bae6fd',
+  skyHaze = '#e0f2fe',
+  groundBounce = '#94a3b8'
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0.0, '#1d4ed8'); // Deep zenith sky blue
-  grad.addColorStop(0.38, '#38bdf8'); // Vibrant mid blue
-  grad.addColorStop(0.55, '#bae6fd'); // Bright horizon
-  grad.addColorStop(0.62, '#e0f2fe'); // Soft haze
-  grad.addColorStop(1.0, '#94a3b8'); // Ground bounce
+  grad.addColorStop(0.0, skyTop);
+  grad.addColorStop(0.38, skyMid);
+  grad.addColorStop(0.55, skyHorizon);
+  grad.addColorStop(0.62, skyHaze);
+  grad.addColorStop(1.0, groundBounce);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
   // Soft stylized clouds
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
   const clouds = [
     [90, 195, 55, 16],
     [125, 185, 42, 18],

@@ -1,4 +1,3 @@
-import { ARENA_HALF_L, ARENA_HALF_W } from './arena';
 import type { ArenaData } from './types';
 import type * as THREE from 'three';
 
@@ -14,9 +13,8 @@ export interface RadarState {
 export class MiniRadar {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly arena: ArenaData;
+  private arena: ArenaData;
   private readonly size = 136;
-  private readonly range = 44; // world meters visible to edge
 
   constructor(canvas: HTMLCanvasElement, arena: ArenaData) {
     this.canvas = canvas;
@@ -30,11 +28,15 @@ export class MiniRadar {
     this.ctx.scale(dpr, dpr);
   }
 
+  public setArena(arena: ArenaData): void {
+    this.arena = arena;
+  }
+
   public render(state: RadarState, elapsed: number): void {
     const ctx = this.ctx;
     const s = this.size;
     const r = s / 2;
-    const scale = (r - 6) / this.range;
+    const scale = (r - 6) / this.arena.radarRange;
 
     ctx.clearRect(0, 0, s, s);
 
@@ -97,13 +99,19 @@ export class MiniRadar {
       }
     };
 
-    // Arena outer bounds
-    drawWorldRect(-ARENA_HALF_W, ARENA_HALF_W, -ARENA_HALF_L, ARENA_HALF_L, 'rgba(148, 163, 184, 0.08)', 'rgba(255, 255, 255, 0.25)');
-    // Central platform
-    drawWorldRect(-9, 9, -7, 7, 'rgba(255, 212, 59, 0.16)', 'rgba(255, 212, 59, 0.45)');
-    // Side walkways
-    drawWorldRect(-26, -19, -14, 14, 'rgba(148, 163, 184, 0.16)');
-    drawWorldRect(19, 26, -14, 14, 'rgba(148, 163, 184, 0.16)');
+    // Map outer bounds
+    drawWorldRect(
+      -this.arena.halfW,
+      this.arena.halfW,
+      -this.arena.halfL,
+      this.arena.halfL,
+      'rgba(148, 163, 184, 0.08)',
+      'rgba(255, 255, 255, 0.25)'
+    );
+    // Map-specific radar geometry
+    for (const f of this.arena.radarFeatures) {
+      drawWorldRect(f.minX, f.maxX, f.minZ, f.maxZ, f.fill, f.stroke);
+    }
 
     // Jump pads
     ctx.fillStyle = 'rgba(34, 211, 238, 0.72)';

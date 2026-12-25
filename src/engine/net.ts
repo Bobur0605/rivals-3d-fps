@@ -1,9 +1,11 @@
+import type { MapId } from './types';
 import type { WeaponId } from './weapons/config';
 
 export type ServerMsg =
-  | { type: 'room_joined'; code: string; slot: 0 | 1; name: string }
-  | { type: 'match_ready'; code: string; names: [string, string] }
-  | { type: 'round_start'; round: number; scores: [number, number]; countdownMs: number }
+  | { type: 'room_joined'; code: string; slot: 0 | 1; name: string; mapId: MapId }
+  | { type: 'match_ready'; code: string; names: [string, string]; mapId: MapId }
+  | { type: 'map_changed'; mapId: MapId }
+  | { type: 'round_start'; round: number; scores: [number, number]; countdownMs: number; mapId: MapId }
   | { type: 'fight' }
   | {
       type: 'round_end';

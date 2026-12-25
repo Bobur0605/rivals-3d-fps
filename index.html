@@ -37,7 +37,7 @@
       <div class="hud-top">
         <div class="hud-top-left">
           <div class="hud-pill hud-stage">
-            <span class="badge">ARENA</span>
+            <span class="badge" id="map-badge">ARENA</span>
             <span class="label" id="diff-label">O'RTA</span>
           </div>
           <canvas id="radar-canvas" class="radar-canvas"></canvas>
@@ -190,6 +190,14 @@
             <button id="mp-copy-btn" class="mp-copy-btn" type="button">NUSXA</button>
             <button id="mp-leave-btn" class="mp-copy-btn danger" type="button">CHIQISH</button>
           </div>
+        </div>
+
+        <!-- Map Selector -->
+        <div class="map-selector" id="map-selector">
+          <button class="map-btn active" data-map="arena">ARENA</button>
+          <button class="map-btn" data-map="docks">DOCKS</button>
+          <button class="map-btn" data-map="crossroads">CROSSROADS</button>
+          <button class="map-btn" data-map="big_arena">BIG ARENA</button>
         </div>
 
         <!-- Difficulty Selector -->
