@@ -143,21 +143,48 @@
 
     <!-- Mobile Touch Controls Layer -->
     <div id="touch-layer" class="touch-layer hidden">
-      <div id="touch-joy-zone" class="touch-joy-zone">
-        <div id="touch-joy-base" class="touch-joy-base">
-          <div id="touch-joy-knob" class="touch-joy-knob"></div>
-        </div>
+      <div id="touch-joy-zone" class="touch-joy-zone"></div>
+      <div id="touch-joy-base" class="touch-joy-base">
+        <div id="touch-joy-knob" class="touch-joy-knob"></div>
       </div>
 
       <div id="touch-look-zone" class="touch-look-zone"></div>
 
-      <div class="touch-actions">
-        <button id="touch-reload" class="t-btn t-reload" type="button">R</button>
-        <button id="touch-alt" class="t-btn t-alt dim" type="button">ADS</button>
-        <button id="touch-jump" class="t-btn t-jump" type="button">SAKRASH</button>
-        <button id="touch-slide" class="t-btn t-slide" type="button">SLIDE</button>
-        <button id="touch-fire" class="t-btn t-fire" type="button">OTISH</button>
+      <button id="touch-reload" class="t-btn t-reload" type="button">R</button>
+      <button id="touch-alt" class="t-btn t-alt dim" type="button">ADS</button>
+      <button id="touch-jump" class="t-btn t-jump" type="button">SAKRASH</button>
+      <button id="touch-slide" class="t-btn t-slide" type="button">SLIDE</button>
+      <button id="touch-fire" class="t-btn t-fire" type="button">OTISH</button>
+    </div>
+
+    <!-- Mobile HUD Editor Toolbar -->
+    <div id="hud-editor-bar" class="hud-editor-bar hidden">
+      <div class="editor-top">
+        <span class="editor-badge" id="editor-selected-label">OTISH</span>
+        <span class="editor-tip">Tugmalarni surib joylashtiring</span>
+        <div class="editor-actions">
+          <button id="editor-reset-btn" class="ed-btn" type="button">STANDART</button>
+          <button id="editor-cancel-btn" class="ed-btn" type="button">BEKOR</button>
+          <button id="editor-save-btn" class="ed-btn primary" type="button">SAQLASH</button>
+        </div>
       </div>
+      <div class="editor-sliders">
+        <label class="editor-slider-row">
+          <span>Hajm</span>
+          <input id="editor-scale-slider" class="setting-slider" type="range" min="0.7" max="1.5" step="0.05" value="1.0" />
+          <span class="setting-val" id="editor-scale-val">100%</span>
+        </label>
+        <label class="editor-slider-row">
+          <span>Shaffoflik</span>
+          <input id="editor-opacity-slider" class="setting-slider" type="range" min="0.35" max="1.0" step="0.05" value="0.85" />
+          <span class="setting-val" id="editor-opacity-val">85%</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Subtle Landscape Recommendation on Portrait Phones -->
+    <div id="rotate-hint" class="rotate-hint" aria-live="polite">
+      Qulayroq o'ynash uchun telefonni gorizontal aylantiring ↻
     </div>
 
     <!-- Start / Pause / Match End Overlay -->
@@ -317,6 +344,35 @@
                 <button class="tm-btn" data-tm="on" type="button">YOQILGAN</button>
                 <button class="tm-btn" data-tm="off" type="button">O'CHIRILGAN</button>
               </div>
+            </div>
+            <div class="mobile-settings-group" id="mobile-settings-group">
+              <label class="setting-row" for="touch-sens-slider">
+                <span class="setting-label">Touch kamera sezgirligi</span>
+                <input id="touch-sens-slider" class="setting-slider" type="range" min="0.4" max="2.5" step="0.05" value="1.0" />
+                <span class="setting-val" id="touch-sens-value">1.00x</span>
+              </label>
+              <label class="setting-row" for="btn-size-slider">
+                <span class="setting-label">Tugmalar hajmi</span>
+                <input id="btn-size-slider" class="setting-slider" type="range" min="0.75" max="1.35" step="0.05" value="1.0" />
+                <span class="setting-val" id="btn-size-value">100%</span>
+              </label>
+              <label class="setting-row" for="joy-size-slider">
+                <span class="setting-label">Joystick hajmi</span>
+                <input id="joy-size-slider" class="setting-slider" type="range" min="0.75" max="1.35" step="0.05" value="1.0" />
+                <span class="setting-val" id="joy-size-value">100%</span>
+              </label>
+              <label class="setting-row" for="btn-opacity-slider">
+                <span class="setting-label">Tugmalar shaffofligi</span>
+                <input id="btn-opacity-slider" class="setting-slider" type="range" min="0.35" max="1.0" step="0.05" value="0.85" />
+                <span class="setting-val" id="btn-opacity-value">85%</span>
+              </label>
+              <div class="setting-touch-row">
+                <span class="setting-label">Chapaqay rejim</span>
+                <button id="left-hand-btn" class="tm-btn" type="button">O'CHIRILGAN</button>
+              </div>
+              <button id="open-hud-editor-btn" class="hud-editor-open-btn" type="button">
+                HUD TUGMALARINI SOZLASH
+              </button>
             </div>
           </div>
           <button id="reset-settings-btn" class="reset-btn" type="button">STANDARTGA QAYTARISH</button>

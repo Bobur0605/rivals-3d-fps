@@ -1,3 +1,11 @@
+import {
+  cloneHudLayout,
+  getDefaultHudLayout,
+  HUD_ELEMENT_LABELS,
+  type HudElementId,
+  type MobileHudLayout,
+} from './settings';
+
 export interface TouchRefs {
   layer: HTMLElement;
   joyZone: HTMLElement;
@@ -9,6 +17,17 @@ export interface TouchRefs {
   jumpBtn: HTMLElement;
   slideBtn: HTMLElement;
   reloadBtn: HTMLElement;
+  weaponSlots: HTMLElement;
+  // HUD editor overlay
+  editorBar: HTMLElement;
+  editorSelectedLabel: HTMLElement;
+  editorScaleSlider: HTMLInputElement;
+  editorScaleVal: HTMLElement;
+  editorOpacitySlider: HTMLInputElement;
+  editorOpacityVal: HTMLElement;
+  editorResetBtn: HTMLButtonElement;
+  editorCancelBtn: HTMLButtonElement;
+  editorSaveBtn: HTMLButtonElement;
 }
 
 export interface TouchCallbacks {
@@ -20,6 +39,8 @@ export interface TouchCallbacks {
   onSlidePress: () => void;
   onSlideHold: (held: boolean) => void;
   onReload: () => void;
+  onEditorSave: (layout: MobileHudLayout, opacity: number) => void;
+  onEditorCancel: () => void;
 }
 
 export function detectTouchDevice(): boolean {
@@ -30,19 +51,35 @@ export function detectTouchDevice(): boolean {
   return coarse || anyCoarse || uaMobile || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 }
 
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
 /**
- * Multi-touch controller with floating movement joystick,
- * right-side look swipe zone, and independent action buttons.
+ * Multi-touch mobile controller with customizable drag-and-resize HUD editor,
+ * floating joystick, drag-aim while shooting, and left/right-handed layout support.
  */
 export class TouchController {
   public moveX = 0; // -1 left .. +1 right
   public moveY = 0; // -1 back .. +1 forward
   public sprint = false;
   public crouchHeld = false;
+  public lookSensMult = 1.0;
 
   private readonly refs: TouchRefs;
   private readonly cb: TouchCallbacks;
-  private readonly maxRadius = 46;
+  private readonly baseJoyRadius = 46;
+  private activeJoyRadius = 46;
+
+  private layout: MobileHudLayout = getDefaultHudLayout(false);
+  private savedLayoutSnapshot: MobileHudLayout = getDefaultHudLayout(false);
+  private buttonSize = 1.0;
+  private buttonOpacity = 0.85;
+  private savedOpacitySnapshot = 0.85;
+  private joySize = 1.0;
+  private leftHanded = false;
+  private editing = false;
+  private selectedId: HudElementId = 'fire';
 
   private joyPointerId: number | null = null;
   private joyOriginX = 0;
@@ -53,7 +90,16 @@ export class TouchController {
   private lookLastY = 0;
 
   private firePointerId: number | null = null;
+  private fireLastX = 0;
+  private fireLastY = 0;
+
   private slidePointerId: number | null = null;
+
+  // Drag state inside HUD editor
+  private dragPointerId: number | null = null;
+  private dragId: HudElementId | null = null;
+  private dragOffsetX = 0;
+  private dragOffsetY = 0;
 
   private cleanupFns: (() => void)[] = [];
 
@@ -61,11 +107,86 @@ export class TouchController {
     this.refs = refs;
     this.cb = cb;
     this.bind();
+    this.applyLayout();
+  }
+
+  public configure(opts: {
+    layout: MobileHudLayout;
+    buttonSize: number;
+    buttonOpacity: number;
+    joySize: number;
+    leftHanded: boolean;
+    lookSensMult: number;
+  }): void {
+    this.layout = cloneHudLayout(opts.layout);
+    this.buttonSize = opts.buttonSize;
+    this.buttonOpacity = opts.buttonOpacity;
+    this.joySize = opts.joySize;
+    this.leftHanded = opts.leftHanded;
+    this.lookSensMult = opts.lookSensMult;
+    this.applyLayout();
+  }
+
+  public isEditing(): boolean {
+    return this.editing;
+  }
+
+  public enterEditor(): void {
+    this.editing = true;
+    this.savedLayoutSnapshot = cloneHudLayout(this.layout);
+    this.savedOpacitySnapshot = this.buttonOpacity;
+    this.resetAll();
+    this.refs.layer.classList.remove('hidden');
+    this.refs.layer.classList.add('editing');
+    this.refs.editorBar.classList.remove('hidden');
+    document.body.classList.add('hud-editing');
+    this.selectElement('fire');
+    this.refs.editorOpacitySlider.value = this.buttonOpacity.toFixed(2);
+    this.refs.editorOpacityVal.textContent = `${Math.round(this.buttonOpacity * 100)}%`;
+    this.applyLayout();
+  }
+
+  public exitEditor(save: boolean): void {
+    if (!this.editing) return;
+    this.editing = false;
+    this.dragPointerId = null;
+    this.dragId = null;
+    this.refs.layer.classList.remove('editing');
+    this.refs.editorBar.classList.add('hidden');
+    document.body.classList.remove('hud-editing');
+    this.clearSelectionHighlight();
+
+    if (save) {
+      const saved = cloneHudLayout(this.layout);
+      const opacity = this.buttonOpacity;
+      this.cb.onEditorSave(saved, opacity);
+    } else {
+      this.layout = cloneHudLayout(this.savedLayoutSnapshot);
+      this.buttonOpacity = this.savedOpacitySnapshot;
+      this.applyLayout();
+      this.cb.onEditorCancel();
+    }
   }
 
   public setVisible(visible: boolean): void {
+    if (this.editing) return;
     this.refs.layer.classList.toggle('hidden', !visible);
-    if (!visible) this.resetAll();
+    if (!visible) {
+      this.resetAll();
+      this.clearWeaponSlotStyles();
+    } else {
+      this.applyLayout();
+    }
+  }
+
+  private clearWeaponSlotStyles(): void {
+    const s = this.refs.weaponSlots.style;
+    s.left = '';
+    s.top = '';
+    s.right = '';
+    s.bottom = '';
+    s.transform = '';
+    s.removeProperty('--touch-opacity');
   }
 
   public setAltLabel(label: string | null): void {
@@ -75,6 +196,72 @@ export class TouchController {
     } else {
       this.refs.altBtn.textContent = 'ADS';
       this.refs.altBtn.classList.add('dim');
+    }
+  }
+
+  private getElementNode(id: HudElementId): HTMLElement {
+    switch (id) {
+      case 'joy':
+        return this.refs.joyBase;
+      case 'fire':
+        return this.refs.fireBtn;
+      case 'alt':
+        return this.refs.altBtn;
+      case 'jump':
+        return this.refs.jumpBtn;
+      case 'slide':
+        return this.refs.slideBtn;
+      case 'reload':
+        return this.refs.reloadBtn;
+      case 'slots':
+        return this.refs.weaponSlots;
+    }
+  }
+
+  private clearSelectionHighlight(): void {
+    const ids: HudElementId[] = ['joy', 'fire', 'alt', 'jump', 'slide', 'reload', 'slots'];
+    for (const id of ids) {
+      this.getElementNode(id).classList.remove('hud-selected');
+    }
+  }
+
+  private selectElement(id: HudElementId): void {
+    this.selectedId = id;
+    this.clearSelectionHighlight();
+    this.getElementNode(id).classList.add('hud-selected');
+    const pos = this.layout[id];
+    this.refs.editorSelectedLabel.textContent = HUD_ELEMENT_LABELS[id];
+    this.refs.editorScaleSlider.value = pos.scale.toFixed(2);
+    this.refs.editorScaleVal.textContent = `${Math.round(pos.scale * 100)}%`;
+  }
+
+  public applyLayout(): void {
+    // Flip active touch split zones for left-handed / right-handed play
+    this.refs.layer.classList.toggle('left-handed', this.leftHanded);
+    this.refs.layer.style.setProperty('--touch-opacity', this.buttonOpacity.toFixed(2));
+    this.refs.weaponSlots.style.setProperty('--touch-opacity', this.buttonOpacity.toFixed(2));
+
+    const ids: HudElementId[] = ['joy', 'fire', 'alt', 'jump', 'slide', 'reload', 'slots'];
+    const touchShowing = this.editing || !this.refs.layer.classList.contains('hidden');
+    for (const id of ids) {
+      if (id === 'slots' && !touchShowing) {
+        this.clearWeaponSlotStyles();
+        continue;
+      }
+      const el = this.getElementNode(id);
+      const pos = this.layout[id];
+      const baseScale = id === 'joy' ? this.joySize : id === 'slots' ? 1.0 : this.buttonSize;
+      const finalScale = baseScale * pos.scale;
+
+      el.style.left = `${pos.xPct}%`;
+      el.style.top = `${pos.yPct}%`;
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+      el.style.transform = `translate(-50%, -50%) scale(${finalScale.toFixed(3)})`;
+
+      if (id === 'joy') {
+        this.activeJoyRadius = this.baseJoyRadius * finalScale;
+      }
     }
   }
 
@@ -88,13 +275,12 @@ export class TouchController {
     this.sprint = false;
     this.crouchHeld = false;
     this.refs.joyKnob.style.transform = 'translate(-50%, -50%)';
-    this.refs.joyBase.style.left = '';
-    this.refs.joyBase.style.top = '';
     this.refs.joyBase.classList.remove('active');
     this.refs.fireBtn.classList.remove('pressed');
     this.refs.slideBtn.classList.remove('pressed');
     this.cb.onFireChange(false);
     this.cb.onSlideHold(false);
+    this.applyLayout();
   }
 
   private on(el: HTMLElement | Window, ev: string, fn: (e: Event) => void, opts?: AddEventListenerOptions): void {
@@ -102,8 +288,27 @@ export class TouchController {
     this.cleanupFns.push(() => el.removeEventListener(ev, fn, opts));
   }
 
+  private bindEditorDraggable(id: HudElementId): void {
+    const el = this.getElementNode(id);
+    this.on(el, 'pointerdown', (e) => {
+      if (!this.editing) return;
+      const pe = e as PointerEvent;
+      pe.preventDefault();
+      pe.stopPropagation();
+      this.selectElement(id);
+      this.dragPointerId = pe.pointerId;
+      this.dragId = id;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const curX = (this.layout[id].xPct / 100) * w;
+      const curY = (this.layout[id].yPct / 100) * h;
+      this.dragOffsetX = curX - pe.clientX;
+      this.dragOffsetY = curY - pe.clientY;
+    });
+  }
+
   private bind(): void {
-    // Prevent iOS Safari / Android rubber-band scrolling on touch controls
+    // Prevent iOS Safari / Android rubber-band scrolling on touch layer
     this.on(
       this.refs.layer,
       'touchmove',
@@ -113,63 +318,140 @@ export class TouchController {
       { passive: false }
     );
 
-    // === Left Movement Joystick (visible resting ring + floats to thumb) ===
+    // Editor drag bindings for all customizable HUD controls
+    const ids: HudElementId[] = ['joy', 'fire', 'alt', 'jump', 'slide', 'reload', 'slots'];
+    for (const id of ids) {
+      this.bindEditorDraggable(id);
+    }
+
+    // Editor toolbar controls
+    this.on(this.refs.editorScaleSlider, 'input', () => {
+      const val = Number(this.refs.editorScaleSlider.value);
+      this.layout[this.selectedId].scale = clamp(val, 0.7, 1.5);
+      this.refs.editorScaleVal.textContent = `${Math.round(val * 100)}%`;
+      this.applyLayout();
+    });
+
+    this.on(this.refs.editorOpacitySlider, 'input', () => {
+      const val = Number(this.refs.editorOpacitySlider.value);
+      this.buttonOpacity = clamp(val, 0.35, 1.0);
+      this.refs.editorOpacityVal.textContent = `${Math.round(val * 100)}%`;
+      this.applyLayout();
+    });
+
+    this.on(this.refs.editorResetBtn, 'click', () => {
+      this.layout = getDefaultHudLayout(this.leftHanded);
+      this.buttonOpacity = 0.85;
+      this.refs.editorOpacitySlider.value = '0.85';
+      this.refs.editorOpacityVal.textContent = '85%';
+      this.selectElement(this.selectedId);
+      this.applyLayout();
+    });
+
+    this.on(this.refs.editorSaveBtn, 'click', () => this.exitEditor(true));
+    this.on(this.refs.editorCancelBtn, 'click', () => this.exitEditor(false));
+
+    // === Left/Right Movement Joystick (floating on touch, anchored at custom layout pos) ===
     this.on(this.refs.joyZone, 'pointerdown', (e) => {
+      if (this.editing) return;
       const pe = e as PointerEvent;
       if (this.joyPointerId !== null) return;
       pe.preventDefault();
       try {
         this.refs.joyZone.setPointerCapture(pe.pointerId);
       } catch {
-        // Ignore if capture unsupported
+        // Ignore if unsupported
       }
       this.joyPointerId = pe.pointerId;
       this.joyOriginX = pe.clientX;
       this.joyOriginY = pe.clientY;
+      const scale = this.joySize * this.layout.joy.scale;
+      this.activeJoyRadius = this.baseJoyRadius * scale;
       this.refs.joyBase.style.left = `${pe.clientX}px`;
       this.refs.joyBase.style.top = `${pe.clientY}px`;
-      this.refs.joyBase.style.bottom = 'auto';
+      this.refs.joyBase.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
       this.refs.joyBase.classList.add('active');
       this.refs.joyKnob.style.transform = 'translate(-50%, -50%)';
     });
 
     this.on(window, 'pointermove', (e) => {
       const pe = e as PointerEvent;
+
+      // HUD Editor dragging
+      if (this.editing) {
+        if (pe.pointerId === this.dragPointerId && this.dragId) {
+          const w = Math.max(1, window.innerWidth);
+          const h = Math.max(1, window.innerHeight);
+          const x = pe.clientX + this.dragOffsetX;
+          const y = pe.clientY + this.dragOffsetY;
+          this.layout[this.dragId].xPct = clamp((x / w) * 100, 6, 94);
+          this.layout[this.dragId].yPct = clamp((y / h) * 100, 14, 94);
+          this.applyLayout();
+        }
+        return;
+      }
+
       if (pe.pointerId === this.joyPointerId) {
         const dx = pe.clientX - this.joyOriginX;
         const dy = pe.clientY - this.joyOriginY;
         const dist = Math.hypot(dx, dy);
-        const clamped = Math.min(dist, this.maxRadius);
+        const maxR = Math.max(24, this.activeJoyRadius);
+        const clamped = Math.min(dist, maxR);
         const nx = dist > 0.001 ? dx / dist : 0;
         const ny = dist > 0.001 ? dy / dist : 0;
+        const localScale = this.joySize * this.layout.joy.scale;
 
-        this.refs.joyKnob.style.transform = `translate(calc(-50% + ${nx * clamped}px), calc(-50% + ${ny * clamped}px))`;
-        const mag = clamped / this.maxRadius;
-        this.moveX = nx * mag;
-        this.moveY = -ny * mag; // Up on screen = +forward
-        this.sprint = mag > 0.72;
+        // Knob moves inside joyBase's scaled local coordinates
+        const localShiftX = (nx * clamped) / Math.max(0.5, localScale);
+        const localShiftY = (ny * clamped) / Math.max(0.5, localScale);
+        this.refs.joyKnob.style.transform = `translate(calc(-50% + ${localShiftX}px), calc(-50% + ${localShiftY}px))`;
+
+        const mag = clamped / maxR;
+        if (mag < 0.08) {
+          this.moveX = 0;
+          this.moveY = 0;
+          this.sprint = false;
+        } else {
+          this.moveX = nx * mag;
+          this.moveY = -ny * mag;
+          this.sprint = mag > 0.72;
+        }
       } else if (pe.pointerId === this.lookPointerId) {
         const dx = pe.clientX - this.lookLastX;
         const dy = pe.clientY - this.lookLastY;
         this.lookLastX = pe.clientX;
         this.lookLastY = pe.clientY;
-        // Scale touch drag so turning feels snappy like mobile FPS
-        this.cb.onLook(dx * 1.45, dy * 1.45);
+        this.cb.onLook(dx * 1.45 * this.lookSensMult, dy * 1.45 * this.lookSensMult);
+      } else if (pe.pointerId === this.firePointerId) {
+        // Simultaneous drag-aim while holding the Fire button!
+        const dx = pe.clientX - this.fireLastX;
+        const dy = pe.clientY - this.fireLastY;
+        this.fireLastX = pe.clientX;
+        this.fireLastY = pe.clientY;
+        if (Math.hypot(dx, dy) > 0.4) {
+          this.cb.onLook(dx * 1.25 * this.lookSensMult, dy * 1.25 * this.lookSensMult);
+        }
       }
     });
 
     const endPointer = (e: Event) => {
       const pe = e as PointerEvent;
+      if (this.editing) {
+        if (pe.pointerId === this.dragPointerId) {
+          this.dragPointerId = null;
+          this.dragId = null;
+        }
+        return;
+      }
+
       if (pe.pointerId === this.joyPointerId) {
         this.joyPointerId = null;
         this.moveX = 0;
         this.moveY = 0;
         this.sprint = false;
         this.refs.joyKnob.style.transform = 'translate(-50%, -50%)';
-        this.refs.joyBase.style.left = '';
-        this.refs.joyBase.style.top = '';
-        this.refs.joyBase.style.bottom = '';
         this.refs.joyBase.classList.remove('active');
+        this.applyLayout();
       } else if (pe.pointerId === this.lookPointerId) {
         this.lookPointerId = null;
       } else if (pe.pointerId === this.firePointerId) {
@@ -186,27 +468,31 @@ export class TouchController {
     this.on(window, 'pointerup', endPointer);
     this.on(window, 'pointercancel', endPointer);
 
-    // === Right Look Swipe Zone ===
+    // === Look Swipe Zone ===
     this.on(this.refs.lookZone, 'pointerdown', (e) => {
+      if (this.editing) return;
       const pe = e as PointerEvent;
       if (this.lookPointerId !== null) return;
       pe.preventDefault();
       try {
         this.refs.lookZone.setPointerCapture(pe.pointerId);
       } catch {
-        // Ignore if capture unsupported
+        // Ignore if unsupported
       }
       this.lookPointerId = pe.pointerId;
       this.lookLastX = pe.clientX;
       this.lookLastY = pe.clientY;
     });
 
-    // === Fire Button (also allows drag-aiming while firing!) ===
+    // === Fire Button (supports aiming while firing!) ===
     this.on(this.refs.fireBtn, 'pointerdown', (e) => {
+      if (this.editing) return;
       const pe = e as PointerEvent;
       pe.preventDefault();
       pe.stopPropagation();
       this.firePointerId = pe.pointerId;
+      this.fireLastX = pe.clientX;
+      this.fireLastY = pe.clientY;
       this.refs.fireBtn.classList.add('pressed');
       this.cb.onFireTap();
       this.cb.onFireChange(true);
@@ -214,6 +500,7 @@ export class TouchController {
 
     // === Secondary Action (Scope / Dash) ===
     this.on(this.refs.altBtn, 'pointerdown', (e) => {
+      if (this.editing) return;
       e.preventDefault();
       e.stopPropagation();
       this.cb.onAlt();
@@ -221,6 +508,7 @@ export class TouchController {
 
     // === Jump Button ===
     this.on(this.refs.jumpBtn, 'pointerdown', (e) => {
+      if (this.editing) return;
       e.preventDefault();
       e.stopPropagation();
       this.cb.onJump();
@@ -228,6 +516,7 @@ export class TouchController {
 
     // === Slide / Crouch Button ===
     this.on(this.refs.slideBtn, 'pointerdown', (e) => {
+      if (this.editing) return;
       const pe = e as PointerEvent;
       pe.preventDefault();
       pe.stopPropagation();
@@ -240,6 +529,7 @@ export class TouchController {
 
     // === Reload Button ===
     this.on(this.refs.reloadBtn, 'pointerdown', (e) => {
+      if (this.editing) return;
       e.preventDefault();
       e.stopPropagation();
       this.cb.onReload();

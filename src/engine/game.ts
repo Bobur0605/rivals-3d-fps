@@ -9,10 +9,14 @@ import { MiniRadar } from './radar';
 import { RemotePlayer } from './remotePlayer';
 import {
   BASE_SENSITIVITY,
+  cloneHudLayout,
   DEFAULT_SETTINGS,
+  getDefaultHudLayout,
   loadSettings as readStoredSettings,
+  mirrorHudLayout,
   saveSettings as writeStoredSettings,
   type LoadoutMode,
+  type MobileHudLayout,
   type PrimaryId,
   type TouchPref,
 } from './settings';
@@ -113,6 +117,16 @@ export interface GameHudRefs {
   resetSettingsBtn: HTMLButtonElement;
   pauseBtn: HTMLButtonElement;
   touchModeToggle: HTMLElement;
+  touchSensSlider: HTMLInputElement;
+  touchSensValue: HTMLElement;
+  btnSizeSlider: HTMLInputElement;
+  btnSizeValue: HTMLElement;
+  joySizeSlider: HTMLInputElement;
+  joySizeValue: HTMLElement;
+  btnOpacitySlider: HTMLInputElement;
+  btnOpacityValue: HTMLElement;
+  leftHandBtn: HTMLButtonElement;
+  openHudEditorBtn: HTMLButtonElement;
   touch: TouchRefs;
 }
 
@@ -137,6 +151,12 @@ export class RivalsGame {
   private readonly refs: GameHudRefs;
   private isTouchHardware = detectTouchDevice();
   private touchPref: TouchPref = 'auto';
+  private touchLookSens = 1.0;
+  private buttonSize = 1.0;
+  private buttonOpacity = 0.85;
+  private joySize = 1.0;
+  private leftHanded = false;
+  private hudLayout: MobileHudLayout = getDefaultHudLayout(false);
 
   private readonly slotEls = {} as Record<WeaponId, { root: HTMLElement; ammo: HTMLElement; key: HTMLElement }>;
 
@@ -313,6 +333,16 @@ export class RivalsGame {
       onSlidePress: () => this.player.triggerSlidePress(),
       onSlideHold: (held) => this.player.setTouchCrouch(held),
       onReload: () => this.weapons.tryReload(),
+      onEditorSave: (layout, opacity) => {
+        this.hudLayout = cloneHudLayout(layout);
+        this.buttonOpacity = opacity;
+        this.syncMobileControlsUI();
+        this.saveSettings();
+        this.closeHudEditorBackToMenu();
+      },
+      onEditorCancel: () => {
+        this.closeHudEditorBackToMenu();
+      },
     });
 
     this.buildWeaponSlotsHud();
@@ -347,6 +377,7 @@ export class RivalsGame {
 
       root.append(keyEl, nameEl, ammoEl);
       root.addEventListener('pointerdown', (e) => {
+        if (this.touch.isEditing()) return;
         e.preventDefault();
         e.stopPropagation();
         this.audio.unlock();
@@ -412,7 +443,14 @@ export class RivalsGame {
     this.primaryWeapon = s.primary;
     this.bot.difficulty = s.difficulty;
     this.touchPref = s.touchMode;
+    this.touchLookSens = s.touchLookSens;
+    this.buttonSize = s.buttonSize;
+    this.buttonOpacity = s.buttonOpacity;
+    this.joySize = s.joySize;
+    this.leftHanded = s.leftHanded;
+    this.hudLayout = cloneHudLayout(s.hudLayout);
     this.syncTouchModeButtons();
+    this.syncMobileControlsUI();
     this.syncDifficultyButtons();
     if (s.mapId !== this.currentMapId) {
       this.switchMap(s.mapId, false);
@@ -434,7 +472,66 @@ export class RivalsGame {
       mapId: this.currentMapId,
       difficulty: this.bot.difficulty,
       touchMode: this.touchPref,
+      touchLookSens: this.touchLookSens,
+      buttonSize: this.buttonSize,
+      buttonOpacity: this.buttonOpacity,
+      joySize: this.joySize,
+      leftHanded: this.leftHanded,
+      hudLayout: this.hudLayout,
     });
+  }
+
+  private syncMobileControlsUI(): void {
+    this.refs.touchSensSlider.value = this.touchLookSens.toFixed(2);
+    this.refs.touchSensValue.textContent = `${this.touchLookSens.toFixed(2)}x`;
+    this.refs.btnSizeSlider.value = this.buttonSize.toFixed(2);
+    this.refs.btnSizeValue.textContent = `${Math.round(this.buttonSize * 100)}%`;
+    this.refs.joySizeSlider.value = this.joySize.toFixed(2);
+    this.refs.joySizeValue.textContent = `${Math.round(this.joySize * 100)}%`;
+    this.refs.btnOpacitySlider.value = this.buttonOpacity.toFixed(2);
+    this.refs.btnOpacityValue.textContent = `${Math.round(this.buttonOpacity * 100)}%`;
+    this.refs.leftHandBtn.textContent = this.leftHanded ? 'YOQILGAN' : "O'CHIRILGAN";
+    this.refs.leftHandBtn.classList.toggle('active', this.leftHanded);
+    this.touch.configure({
+      layout: this.hudLayout,
+      buttonSize: this.buttonSize,
+      buttonOpacity: this.buttonOpacity,
+      joySize: this.joySize,
+      leftHanded: this.leftHanded,
+      lookSensMult: this.touchLookSens,
+    });
+  }
+
+  private openHudEditor(): void {
+    this.refs.overlay.classList.add('hidden');
+    this.refs.hud.classList.remove('hidden');
+    this.refs.worldUi.classList.add('hidden');
+    this.refs.pauseBtn.classList.add('hidden');
+    document.body.classList.add('touch-active');
+    this.touch.configure({
+      layout: this.hudLayout,
+      buttonSize: this.buttonSize,
+      buttonOpacity: this.buttonOpacity,
+      joySize: this.joySize,
+      leftHanded: this.leftHanded,
+      lookSensMult: this.touchLookSens,
+    });
+    this.touch.enterEditor();
+  }
+
+  private closeHudEditorBackToMenu(): void {
+    this.touch.setVisible(false);
+    document.body.classList.remove('touch-active');
+    this.refs.weaponSlots.style.left = '';
+    this.refs.weaponSlots.style.top = '';
+    this.refs.weaponSlots.style.right = '';
+    this.refs.weaponSlots.style.bottom = '';
+    this.refs.weaponSlots.style.transform = '';
+    this.refs.weaponSlots.style.removeProperty('--touch-opacity');
+    this.refs.hud.classList.add('hidden');
+    this.refs.worldUi.classList.add('hidden');
+    this.refs.overlay.classList.remove('hidden');
+    this.switchMenuTab('settings');
   }
 
   private useTouch(): boolean {
@@ -565,8 +662,45 @@ export class RivalsGame {
       this.applyVolume(DEFAULT_SETTINGS.volume);
       this.applyFov(DEFAULT_SETTINGS.fov);
       this.touchPref = DEFAULT_SETTINGS.touchMode;
+      this.touchLookSens = DEFAULT_SETTINGS.touchLookSens;
+      this.buttonSize = DEFAULT_SETTINGS.buttonSize;
+      this.buttonOpacity = DEFAULT_SETTINGS.buttonOpacity;
+      this.joySize = DEFAULT_SETTINGS.joySize;
+      this.leftHanded = DEFAULT_SETTINGS.leftHanded;
+      this.hudLayout = getDefaultHudLayout(false);
       this.syncTouchModeButtons();
+      this.syncMobileControlsUI();
       this.saveSettings();
+    });
+
+    this.refs.touchSensSlider.addEventListener('input', () => {
+      this.touchLookSens = Number(this.refs.touchSensSlider.value);
+      this.syncMobileControlsUI();
+      this.saveSettings();
+    });
+    this.refs.btnSizeSlider.addEventListener('input', () => {
+      this.buttonSize = Number(this.refs.btnSizeSlider.value);
+      this.syncMobileControlsUI();
+      this.saveSettings();
+    });
+    this.refs.joySizeSlider.addEventListener('input', () => {
+      this.joySize = Number(this.refs.joySizeSlider.value);
+      this.syncMobileControlsUI();
+      this.saveSettings();
+    });
+    this.refs.btnOpacitySlider.addEventListener('input', () => {
+      this.buttonOpacity = Number(this.refs.btnOpacitySlider.value);
+      this.syncMobileControlsUI();
+      this.saveSettings();
+    });
+    this.refs.leftHandBtn.addEventListener('click', () => {
+      this.leftHanded = !this.leftHanded;
+      this.hudLayout = mirrorHudLayout(this.hudLayout);
+      this.syncMobileControlsUI();
+      this.saveSettings();
+    });
+    this.refs.openHudEditorBtn.addEventListener('click', () => {
+      this.openHudEditor();
     });
 
     this.refs.touchModeToggle.querySelectorAll<HTMLButtonElement>('.tm-btn').forEach((btn) => {
@@ -948,6 +1082,12 @@ export class RivalsGame {
     } else {
       document.body.classList.remove('touch-active');
       this.touch.setVisible(false);
+      this.refs.weaponSlots.style.left = '';
+      this.refs.weaponSlots.style.top = '';
+      this.refs.weaponSlots.style.right = '';
+      this.refs.weaponSlots.style.bottom = '';
+      this.refs.weaponSlots.style.transform = '';
+      this.refs.weaponSlots.style.removeProperty('--touch-opacity');
       this.refs.pauseBtn.classList.add('hidden');
       try {
         this.renderer.domElement.requestPointerLock();
