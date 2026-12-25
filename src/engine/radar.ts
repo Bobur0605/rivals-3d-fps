@@ -19,7 +19,10 @@ export class MiniRadar {
   constructor(canvas: HTMLCanvasElement, arena: ArenaData) {
     this.canvas = canvas;
     this.arena = arena;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isCoarse =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+    const dpr = isCoarse ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = this.size * dpr;
     this.canvas.height = this.size * dpr;
     this.canvas.style.width = `${this.size}px`;

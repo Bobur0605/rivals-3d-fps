@@ -154,6 +154,20 @@ export class RivalsGame {
   private perfSampleFrames = 0;
   private perfSampleTime = 0;
   private perfWarmupTimer = 2.0;
+  private radarTimer = 0;
+  private readonly botNameEl: Element | null;
+  private lastBotName = '';
+  private lastBotHpPct = -1;
+  private lastMoveState: MoveState | '' = '';
+  private lastSpeedText = '';
+  private lastGapText = '';
+  private lastWeaponName = '';
+  private lastAmmoMag = '';
+  private lastAmmoRes = '';
+  private lastReloadPct = -1;
+  private lastAltLabel: string | null | undefined = undefined;
+  private lastActiveSlot: WeaponId | '' = '';
+  private readonly lastSlotAmmo: Partial<Record<WeaponId, string>> = {};
   private arena: ArenaData;
   private currentMapId: MapId = 'arena';
   private readonly audio: SoundEngine;
@@ -227,6 +241,7 @@ export class RivalsGame {
 
   constructor(canvas: HTMLCanvasElement, refs: GameHudRefs) {
     this.refs = refs;
+    this.botNameEl = refs.botLabel.querySelector('.bot-name');
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -685,8 +700,8 @@ export class RivalsGame {
     const raw = window.devicePixelRatio || 1;
     if (!this.isTouchHardware) return Math.min(raw, 2);
     if (this.qualityTier === 'high') return Math.min(raw, 1.5);
-    if (this.qualityTier === 'balanced') return Math.min(raw, 1.0);
-    return 0.85;
+    if (this.qualityTier === 'balanced') return Math.min(raw, 1.25);
+    return Math.min(raw, 1.0);
   }
 
   private applyQualityTier(tier: QualityTier): void {
@@ -726,16 +741,16 @@ export class RivalsGame {
       this.sunLight.shadow.map = null;
     }
 
-    // Toggle expensive per-pixel lighting features gracefully
-    this.rimLight.visible = tier === 'high';
+    // Keep crisp visuals on balanced tier (static shadows + PMREM + rim light stay ON!)
+    this.rimLight.visible = tier !== 'low';
     this.ambientMotes.visible = tier === 'high';
     const a = this.arena.atmosphere;
     this.hemiLight.intensity =
       tier === 'high'
         ? a.hemiIntensity
         : tier === 'balanced'
-          ? a.hemiIntensity + 0.16
-          : a.hemiIntensity + 0.34;
+          ? a.hemiIntensity + 0.08
+          : a.hemiIntensity + 0.28;
     this.scene.environment = tier === 'low' ? null : (this.envRT?.texture ?? null);
 
     // Avoid frozen ghost shadows under moving characters in static-shadow mode
@@ -754,7 +769,7 @@ export class RivalsGame {
   }
 
   private applyArenaMaterialQuality(tier: QualityTier): void {
-    const aniso = !this.isTouchHardware ? 4 : tier === 'high' ? 2 : 1;
+    const aniso = !this.isTouchHardware ? 4 : tier === 'low' ? 1 : 2;
     const enableBump = tier === 'high';
     this.arena.group.traverse((child) => {
       const mesh = child as THREE.Mesh;
@@ -1923,17 +1938,21 @@ export class RivalsGame {
       const activeOpponentPos = isOnline ? this.remotePlayer.position : this.bot.position;
       const activeOpponentAlive = isOnline ? this.remotePlayer.alive : this.bot.alive;
 
-      this.radar.render(
-        {
-          playerPos: this.player.position,
-          playerYaw: this.player.yaw,
-          botPos: activeOpponentPos,
-          botAlive: activeOpponentAlive,
-          botAlertTimer: this.botAlertTimer,
-          grenades: this.weapons.getGrenadePositions(),
-        },
-        this.elapsed
-      );
+      this.radarTimer += dt;
+      if (this.radarTimer >= 0.033) {
+        this.radarTimer = 0;
+        this.radar.render(
+          {
+            playerPos: this.player.position,
+            playerYaw: this.player.yaw,
+            botPos: activeOpponentPos,
+            botAlive: activeOpponentAlive,
+            botAlertTimer: this.botAlertTimer,
+            grenades: this.weapons.getGrenadePositions(),
+          },
+          this.elapsed
+        );
+      }
 
       this.updateHud(hudState.moveState, hudState.speed, weaponHud);
       this.updateBotLabel();
@@ -1946,20 +1965,20 @@ export class RivalsGame {
       }
     }
 
-    // Adaptive quality step-down for mobile devices struggling below 42 / 34 FPS
+    // Adaptive quality step-down only when gameplay genuinely struggles (38 / 28 FPS)
     if (this.isTouchHardware && this.phase === 'playing' && this.isLocked && rawDt > 0 && rawDt < 0.25) {
       if (this.perfWarmupTimer > 0) {
         this.perfWarmupTimer -= rawDt;
       } else if (this.qualityTier !== 'low') {
         this.perfSampleFrames += 1;
         this.perfSampleTime += rawDt;
-        if (this.perfSampleTime >= 1.5) {
+        if (this.perfSampleTime >= 2.2) {
           const avgFps = this.perfSampleFrames / this.perfSampleTime;
           this.perfSampleFrames = 0;
           this.perfSampleTime = 0;
-          if (this.qualityTier === 'high' && avgFps < 42) {
+          if (this.qualityTier === 'high' && avgFps < 38) {
             this.applyQualityTier('balanced');
-          } else if (this.qualityTier === 'balanced' && avgFps < 34) {
+          } else if (this.qualityTier === 'balanced' && avgFps < 28) {
             this.applyQualityTier('low');
           }
         }
@@ -2006,12 +2025,18 @@ export class RivalsGame {
       return;
     }
 
-    const nameEl = this.refs.botLabel.querySelector('.bot-name');
-    if (nameEl) nameEl.textContent = isOnline ? this.opponentName : 'RIVAL BOT';
+    const nextName = isOnline ? this.opponentName : 'RIVAL BOT';
+    if (this.botNameEl && this.lastBotName !== nextName) {
+      this.lastBotName = nextName;
+      this.botNameEl.textContent = nextName;
+    }
     this.refs.botLabel.classList.remove('hidden');
-    this.refs.botLabel.style.left = `${x}px`;
-    this.refs.botLabel.style.top = `${y}px`;
-    this.refs.botHpFill.style.width = `${Math.max(0, (hp / maxHp) * 100)}%`;
+    this.refs.botLabel.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+    const hpPct = Math.round(Math.max(0, (hp / maxHp) * 100));
+    if (this.lastBotHpPct !== hpPct) {
+      this.lastBotHpPct = hpPct;
+      this.refs.botHpFill.style.width = `${hpPct}%`;
+    }
   }
 
   private updateHud(
@@ -2019,36 +2044,56 @@ export class RivalsGame {
     speed: number,
     weaponHud: ReturnType<WeaponManager['update']>
   ): void {
-    const el = this.refs.moveState;
-    el.textContent = STATE_LABELS[state];
-    el.classList.toggle('sliding', state === 'slide');
-    el.classList.toggle('air', state === 'air');
+    if (this.lastMoveState !== state) {
+      this.lastMoveState = state;
+      const el = this.refs.moveState;
+      el.textContent = STATE_LABELS[state];
+      el.classList.toggle('sliding', state === 'slide');
+      el.classList.toggle('air', state === 'air');
+    }
 
-    this.refs.speedMeter.textContent = `${speed.toFixed(1)} m/s`;
+    const speedText = `${speed.toFixed(1)} m/s`;
+    if (this.lastSpeedText !== speedText) {
+      this.lastSpeedText = speedText;
+      this.refs.speedMeter.textContent = speedText;
+    }
 
     // Crosshair & Sniper scope
     this.refs.scopeOverlay.classList.toggle('hidden', !weaponHud.scoped || this.player.dead);
     this.refs.crosshair.classList.toggle('hidden', weaponHud.scoped || this.player.dead);
-    const gap = 5 + Math.min(10, speed * 0.45);
-    this.refs.crosshair.style.setProperty('--gap', `${gap.toFixed(1)}px`);
+    const gapText = `${(5 + Math.min(10, speed * 0.45)).toFixed(1)}px`;
+    if (this.lastGapText !== gapText) {
+      this.lastGapText = gapText;
+      this.refs.crosshair.style.setProperty('--gap', gapText);
+    }
 
     // Weapon ammo card
     const def = weaponHud.activeDef;
-    this.refs.weaponName.textContent = def.name;
-    if (def.kind === 'melee') {
-      this.refs.ammoMag.textContent = '∞';
-      this.refs.ammoRes.textContent = '';
-    } else if (def.kind === 'grenade') {
-      this.refs.ammoMag.textContent = String(weaponHud.mag);
-      this.refs.ammoRes.textContent = 'TA';
-    } else {
-      this.refs.ammoMag.textContent = String(weaponHud.mag);
-      this.refs.ammoRes.textContent = String(weaponHud.reserve);
+    if (this.lastWeaponName !== def.name) {
+      this.lastWeaponName = def.name;
+      this.refs.weaponName.textContent = def.name;
+    }
+    const magText = def.kind === 'melee' ? '∞' : String(weaponHud.mag);
+    const resText =
+      def.kind === 'melee' ? '' : def.kind === 'grenade' ? 'TA' : String(weaponHud.reserve);
+    if (this.lastAmmoMag !== magText) {
+      this.lastAmmoMag = magText;
+      this.refs.ammoMag.textContent = magText;
+    }
+    if (this.lastAmmoRes !== resText) {
+      this.lastAmmoRes = resText;
+      this.refs.ammoRes.textContent = resText;
     }
 
     this.refs.reloadTrack.classList.toggle('hidden', !weaponHud.reloading);
     if (weaponHud.reloading) {
-      this.refs.reloadFill.style.width = `${Math.round(weaponHud.reloadProgress * 100)}%`;
+      const reloadPct = Math.round(weaponHud.reloadProgress * 100);
+      if (this.lastReloadPct !== reloadPct) {
+        this.lastReloadPct = reloadPct;
+        this.refs.reloadFill.style.width = `${reloadPct}%`;
+      }
+    } else {
+      this.lastReloadPct = -1;
     }
 
     this.refs.dashHint.classList.toggle('hidden', def.id !== 'katana');
@@ -2058,16 +2103,26 @@ export class RivalsGame {
     }
     this.refs.scopeHint.classList.toggle('hidden', def.id !== 'sniper');
     if (this.useTouch()) {
-      this.touch.setAltLabel(def.id === 'sniper' ? 'SCOPE' : def.id === 'katana' ? 'DASH' : null);
+      const nextAlt = def.id === 'sniper' ? 'SCOPE' : def.id === 'katana' ? 'DASH' : null;
+      if (this.lastAltLabel !== nextAlt) {
+        this.lastAltLabel = nextAlt;
+        this.touch.setAltLabel(nextAlt);
+      }
     }
 
-    // Update weapon slot strip
+    // Update weapon slot strip (dirty-checked)
+    const activeChanged = this.lastActiveSlot !== weaponHud.activeId;
+    if (activeChanged) this.lastActiveSlot = weaponHud.activeId;
     for (const id of WEAPON_ORDER) {
       const slot = this.slotEls[id];
-      slot.root.classList.toggle('active', id === weaponHud.activeId);
+      if (activeChanged) slot.root.classList.toggle('active', id === weaponHud.activeId);
       const wDef = WEAPONS[id];
       const wAmmo = weaponHud.ammoById[id];
-      slot.ammo.textContent = wDef.kind === 'melee' ? '∞' : String(wAmmo.mag);
+      const slotTxt = wDef.kind === 'melee' ? '∞' : String(wAmmo.mag);
+      if (this.lastSlotAmmo[id] !== slotTxt) {
+        this.lastSlotAmmo[id] = slotTxt;
+        slot.ammo.textContent = slotTxt;
+      }
     }
   }
 
