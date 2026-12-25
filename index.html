@@ -332,71 +332,93 @@
             </div>
           </div>
 
-          <!-- Online Multiplayer Lobby Panel (up to 6 players, open/password + room browser) -->
+          <!-- Online Multiplayer Lobby Page (3v3, open/password + live room browser + 3v3 room stage) -->
           <div class="online-box hidden" id="online-box">
-            <input id="player-name-input" class="mp-input" type="text" maxlength="14" placeholder="Ismingiz (masalan: Ali)" />
+            <!-- Two-column Lobby Browser (hidden automatically while inside a room) -->
+            <div class="mp-lobby-grid" id="mp-lobby-grid">
+              <!-- Left Card: Profile + Create / Join by Code -->
+              <div class="mp-card mp-create-card">
+                <div class="mp-card-head">
+                  <span class="mp-card-title">PROFIL VA XONA YARATISH</span>
+                  <button id="mp-back-menu-btn" class="mp-copy-btn" type="button">← MENYU</button>
+                </div>
 
-            <!-- Lobby Create Type Switch -->
-            <div class="mp-type-toggle" id="mp-type-toggle">
-              <button class="mp-type-btn active" data-lobby="open" type="button">OCHIQ LOBBI</button>
-              <button class="mp-type-btn" data-lobby="private" type="button">PAROLLI LOBBI</button>
-            </div>
-            <input
-              id="mp-create-pass"
-              class="mp-input code hidden"
-              type="text"
-              maxlength="4"
-              autocomplete="off"
-              placeholder="PAROL (MAX 4: A-Z / 0-9)"
-            />
+                <div class="mp-profile-row">
+                  <div class="mp-avatar" id="mp-local-avatar">S</div>
+                  <input id="player-name-input" class="mp-input" type="text" maxlength="14" placeholder="Ismingiz (masalan: Ali)" />
+                </div>
 
-            <div class="mp-actions">
-              <button id="mp-quick-btn" class="mp-btn primary" type="button">TEZ O'YIN</button>
-              <button id="mp-create-btn" class="mp-btn" type="button">XONA YARATISH</button>
-            </div>
+                <div class="mp-sublabel">XONA TURI</div>
+                <div class="mp-type-toggle" id="mp-type-toggle">
+                  <button class="mp-type-btn active" data-lobby="open" type="button">OCHIQ LOBBI</button>
+                  <button class="mp-type-btn" data-lobby="private" type="button">PAROLLI LOBBI</button>
+                </div>
+                <input
+                  id="mp-create-pass"
+                  class="mp-input code hidden"
+                  type="text"
+                  maxlength="4"
+                  autocomplete="off"
+                  placeholder="PAROL (MAX 4: A-Z / 0-9)"
+                />
 
-            <div class="mp-join-row">
-              <input id="room-code-input" class="mp-input code" type="text" maxlength="4" placeholder="KOD" />
-              <button id="mp-join-btn" class="mp-btn" type="button">KIRISH</button>
-            </div>
+                <div class="mp-actions">
+                  <button id="mp-quick-btn" class="mp-btn primary" type="button">TEZ O'YIN</button>
+                  <button id="mp-create-btn" class="mp-btn gold" type="button">XONA YARATISH</button>
+                </div>
 
-            <!-- Inline Password Prompt when joining a locked room -->
-            <div class="mp-pass-prompt hidden" id="mp-pass-prompt">
-              <span id="mp-pass-label">Xona paroli:</span>
-              <div class="mp-pass-row">
-                <input id="mp-join-pass" class="mp-input code" type="text" maxlength="4" autocomplete="off" placeholder="PAROL" />
-                <button id="mp-pass-submit" class="mp-btn primary" type="button">TASDIQ</button>
-                <button id="mp-pass-cancel" class="mp-btn" type="button">✕</button>
+                <div class="mp-divider"><span>YOKI KOD ORQALI KIRISH</span></div>
+                <div class="mp-join-row">
+                  <input id="room-code-input" class="mp-input code" type="text" maxlength="4" placeholder="KOD" />
+                  <button id="mp-join-btn" class="mp-btn" type="button">KIRISH</button>
+                </div>
+              </div>
+
+              <!-- Right Card: Live Active Room Browser -->
+              <div class="mp-card mp-browser-card">
+                <div class="mp-rooms-head">
+                  <span class="mp-live-head"><span class="mp-live-dot"></span><span id="mp-rooms-title">XONALAR (0)</span></span>
+                  <button id="mp-refresh-btn" class="mp-copy-btn" type="button">YANGILASH</button>
+                </div>
+
+                <!-- Inline Password Prompt when joining a locked room -->
+                <div class="mp-pass-prompt hidden" id="mp-pass-prompt">
+                  <span id="mp-pass-label">Xona paroli:</span>
+                  <div class="mp-pass-row">
+                    <input id="mp-join-pass" class="mp-input code" type="text" maxlength="4" autocomplete="off" placeholder="PAROL" />
+                    <button id="mp-pass-submit" class="mp-btn primary" type="button">TASDIQ</button>
+                    <button id="mp-pass-cancel" class="mp-btn" type="button">✕</button>
+                  </div>
+                </div>
+
+                <div class="mp-rooms-list" id="mp-rooms-list">
+                  <div class="mp-empty">Hozircha aktiv xona yo'q</div>
+                </div>
               </div>
             </div>
 
+            <!-- Status Banner -->
             <div class="mp-status" id="mp-status">Xona yarating yoki ro'yxatdan tanlang</div>
 
-            <!-- Live Public Room Browser -->
-            <div class="mp-rooms-wrap" id="mp-rooms-wrap">
-              <div class="mp-rooms-head">
-                <span id="mp-rooms-title">OCHIQ XONALAR (0)</span>
-                <button id="mp-refresh-btn" class="mp-copy-btn" type="button">YANGILASH</button>
-              </div>
-              <div class="mp-rooms-list" id="mp-rooms-list">
-                <div class="mp-empty">Hozircha aktiv xona yo'q</div>
-              </div>
-            </div>
-
-            <!-- Active Room Panel -->
+            <!-- Active 3v3 Room Stage (shown when inside a room) -->
             <div class="mp-room-pill hidden" id="mp-room-pill">
               <div class="mp-room-top">
-                <span>XONA: <strong id="mp-room-code">----</strong> <span id="mp-room-lock" class="mp-lock-tag hidden">PAROLLI</span></span>
+                <div class="mp-room-identity">
+                  <span class="mp-room-kicker">XONA KODI</span>
+                  <strong id="mp-room-code">----</strong>
+                  <span id="mp-room-lock" class="mp-lock-tag hidden">🔒 PAROLLI</span>
+                  <span id="mp-room-map" class="mp-map-tag">ARENA</span>
+                </div>
                 <div class="mp-room-btns">
                   <button id="mp-copy-btn" class="mp-copy-btn" type="button">NUSXA</button>
-                  <button id="mp-leave-btn" class="mp-copy-btn danger" type="button">CHIQISH</button>
+                  <button id="mp-leave-btn" class="mp-leave-btn" type="button">ROOMDAN CHIQISH</button>
                 </div>
               </div>
               <div class="mp-player-count" id="mp-player-count">O'YINCHILAR: 1/6 (3v3 • 10 GACHA)</div>
               <div class="mp-players-list" id="mp-players-list"></div>
-              <div class="mp-actions">
+              <div class="mp-actions mp-room-footer">
                 <button id="mp-switch-team-btn" class="mp-btn" type="button">JAMOANI ALMASHTIRISH</button>
-                <button id="mp-start-btn" class="mp-btn primary hidden" type="button">O'YINNI BOSHLASH</button>
+                <button id="mp-start-btn" class="mp-btn gold hidden" type="button">O'YINNI BOSHLASH</button>
               </div>
             </div>
           </div>

@@ -80,6 +80,9 @@ export interface GameHudRefs {
   mpRoomsTitle: HTMLElement;
   mpRoomsList: HTMLElement;
   mpRefreshBtn: HTMLButtonElement;
+  mpBackMenuBtn: HTMLButtonElement;
+  mpLocalAvatar: HTMLElement;
+  mpRoomMap: HTMLElement;
   mpCopyBtn: HTMLButtonElement;
   mpLeaveBtn: HTMLButtonElement;
   mpSwitchTeamBtn: HTMLButtonElement;
@@ -384,6 +387,7 @@ export class RivalsGame {
         this.onlineMatchActive = false;
         this.onlineRoomPhase = 'waiting';
         this.clearRemotePlayers();
+        this.refs.onlineBox.classList.remove('in-room');
         this.refs.mpRoomPill.classList.add('hidden');
         this.refs.mpStartBtn.classList.add('hidden');
         this.refs.pingCounter.classList.add('hidden');
@@ -1252,6 +1256,11 @@ export class RivalsGame {
       this.refs.mpPassPrompt.classList.add('hidden');
     });
     this.refs.mpRefreshBtn.addEventListener('click', () => void this.refreshRoomList());
+    this.refs.mpBackMenuBtn.addEventListener('click', () => this.switchGameMode('bot'));
+    this.refs.playerNameInput.addEventListener('input', () => {
+      const ch = (this.refs.playerNameInput.value.trim()[0] || 'S').toUpperCase();
+      this.refs.mpLocalAvatar.textContent = ch;
+    });
     this.refs.mpSwitchTeamBtn.addEventListener('click', () => {
       this.net.send({ type: 'switch_team' });
     });
@@ -1276,14 +1285,17 @@ export class RivalsGame {
       this.teamScores = [0, 0];
       this.roomPlayers = [];
       this.clearRemotePlayers();
+      this.refs.onlineBox.classList.remove('in-room');
       this.refs.mpRoomPill.classList.add('hidden');
       this.refs.mpStartBtn.classList.add('hidden');
       this.refs.pingCounter.classList.add('hidden');
-      this.refs.mpStatus.textContent = 'Xonadan chiqdingiz';
+      this.refs.mpStatus.textContent = "Roomdan chiqdingiz — boshqa xonaga kiring yoki yangisini yarating!";
       this.refs.playBtn.classList.add('hidden');
       this.phase = 'menu';
       this.updateMapSelectorVisibility();
       this.updateScoreboard();
+      // Keep WS connected and refresh live room browser immediately!
+      void this.refreshRoomList();
     });
   }
 
@@ -1455,8 +1467,12 @@ export class RivalsGame {
       title.textContent = `${r.locked ? '🔒 ' : ''}${r.code} • ${r.hostName}`;
       const sub = document.createElement('div');
       sub.className = 'mp-room-sub';
-      const statusTxt = r.phase === 'waiting' ? 'KUTMOQDA' : "O'YINDA";
-      sub.textContent = `${MAP_NAMES[r.mapId] ?? r.mapId} • ${statusTxt}${r.locked ? ' • PAROLLI' : ''}`;
+      const badge = document.createElement('span');
+      badge.className = `mp-status-badge ${r.phase === 'waiting' ? 'wait' : 'live'}`;
+      badge.textContent = r.phase === 'waiting' ? 'KUTMOQDA' : "O'YINDA";
+      const mapSpan = document.createElement('span');
+      mapSpan.textContent = ` ${MAP_NAMES[r.mapId] ?? r.mapId}${r.locked ? ' • PAROLLI' : ''}`;
+      sub.append(badge, mapSpan);
       meta.append(title, sub);
 
       const count = document.createElement('div');
@@ -1485,6 +1501,7 @@ export class RivalsGame {
   private renderRoomPlayersPanel(): void {
     const t0 = this.roomPlayers.filter((p) => p.team === 0);
     const t1 = this.roomPlayers.filter((p) => p.team === 1);
+    this.refs.mpRoomMap.textContent = MAP_NAMES[this.currentMapId] ?? this.currentMapId;
     this.refs.mpPlayerCount.textContent = `O'YINCHILAR: ${this.roomPlayers.length}/6 (3v3 • ${this.onlineTargetRounds} GACHA)`;
     this.refs.mpPlayersList.innerHTML = '';
 
@@ -1495,18 +1512,50 @@ export class RivalsGame {
       hdr.className = 'mp-team-hdr';
       hdr.textContent = `${label} (${members.length}/3)`;
       col.appendChild(hdr);
-      for (const p of members) {
-        const chip = document.createElement('span');
-        chip.className = `mp-player-chip${p.slot === this.net.slot ? ' me' : ''}`;
-        const crown = p.slot === this.net.hostSlot ? '★ ' : '';
-        chip.textContent = `${crown}${p.name} (${p.score})`;
-        col.appendChild(chip);
+      for (let i = 0; i < 3; i++) {
+        const p = members[i];
+        const card = document.createElement('div');
+        if (!p) {
+          card.className = 'mp-slot-card empty';
+          card.textContent = "BO'SH O'RIN";
+          col.appendChild(card);
+          continue;
+        }
+        const isMe = p.slot === this.net.slot;
+        const isHost = p.slot === this.net.hostSlot;
+        card.className = `mp-slot-card${isMe ? ' me' : ''}`;
+
+        const avatar = document.createElement('div');
+        avatar.className = 'mp-slot-avatar';
+        avatar.textContent = (p.name.trim()[0] || '?').toUpperCase();
+
+        const meta = document.createElement('div');
+        meta.className = 'mp-slot-meta';
+        const nm = document.createElement('div');
+        nm.className = 'mp-slot-name';
+        nm.textContent = `${isHost ? '★ ' : ''}${p.name}`;
+        const role = document.createElement('div');
+        role.className = 'mp-slot-role';
+        role.textContent = isHost && isMe ? 'SIZ • HOST' : isHost ? 'XONA EGASI' : isMe ? 'SIZ' : "O'YINCHI";
+        meta.append(nm, role);
+
+        const sc = document.createElement('div');
+        sc.className = 'mp-slot-score';
+        sc.textContent = `${p.score} K`;
+
+        card.append(avatar, meta, sc);
+        col.appendChild(card);
       }
       return col;
     };
 
+    const vs = document.createElement('div');
+    vs.className = 'mp-vs-badge';
+    vs.innerHTML = `<div class="mp-vs-main">VS</div><div class="mp-vs-sub">${this.onlineTargetRounds} GACHA</div>`;
+
     this.refs.mpPlayersList.append(
       buildCol("KO'K JAMOA", 'blue', t0),
+      vs,
       buildCol('QIZIL JAMOA', 'red', t1)
     );
   }
@@ -1516,9 +1565,12 @@ export class RivalsGame {
     this.refs.gameModeTabs.querySelectorAll<HTMLButtonElement>('.gmt-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.gm === mode);
     });
+    const panelEl = this.refs.overlay.querySelector('.panel');
+    panelEl?.classList.toggle('lobby-mode', mode === 'online');
 
     if (mode === 'online') {
       this.refs.onlineBox.classList.remove('hidden');
+      this.refs.onlineBox.classList.toggle('in-room', Boolean(this.net.roomCode));
       this.refs.diffGroup.classList.add('hidden');
       this.refs.diffLabel.textContent = 'ONLINE';
       this.bot.group.visible = false;
@@ -1540,6 +1592,7 @@ export class RivalsGame {
       this.roomPlayers = [];
       this.clearRemotePlayers();
       this.refs.onlineBox.classList.add('hidden');
+      this.refs.onlineBox.classList.remove('in-room');
       this.refs.mpPassPrompt.classList.add('hidden');
       this.refs.pingCounter.classList.add('hidden');
       this.refs.mpRoomPill.classList.add('hidden');
@@ -1640,8 +1693,10 @@ export class RivalsGame {
       if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
         this.switchMap(msg.mapId, false);
       }
+      this.refs.onlineBox.classList.add('in-room');
       this.refs.mpRoomPill.classList.remove('hidden');
       this.refs.mpRoomCode.textContent = msg.code;
+      this.refs.mpRoomMap.textContent = MAP_NAMES[msg.mapId] ?? msg.mapId;
       this.refs.mpRoomLock.classList.toggle('hidden', !msg.locked);
       this.refs.pingCounter.classList.remove('hidden');
       this.syncRemotePlayers(msg.players);
@@ -1670,6 +1725,7 @@ export class RivalsGame {
     if (msg.type === 'map_changed') {
       if (isValidMapId(msg.mapId)) {
         this.switchMap(msg.mapId, false);
+        this.refs.mpRoomMap.textContent = MAP_NAMES[msg.mapId] ?? msg.mapId;
       }
       return;
     }
