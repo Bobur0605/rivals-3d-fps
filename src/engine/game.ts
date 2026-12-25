@@ -4,6 +4,7 @@ import { SoundEngine } from './audio';
 import { RivalBot } from './bot';
 import { EffectsManager } from './effects';
 import { GyroController, type GyroMode } from './gyro';
+import { LobbyStage } from './lobbyStage';
 import { NetClient, type RoomPlayerInfo, type RoomSummary, type ServerMsg } from './net';
 import { PlayerController } from './player';
 import { MiniRadar } from './radar';
@@ -206,6 +207,7 @@ export class RivalsGame {
   private readonly effects: EffectsManager;
   private readonly player: PlayerController;
   private readonly bot: RivalBot;
+  private readonly lobbyStage: LobbyStage;
   private readonly remotePlayers = new Map<number, RemotePlayer>();
   private readonly remoteAlertTimers = new Map<number, number>();
   private readonly remoteLabels = new Map<
@@ -377,6 +379,9 @@ export class RivalsGame {
     this.bot = new RivalBot(this.arena);
     this.scene.add(this.bot.group);
 
+    this.lobbyStage = new LobbyStage();
+    this.scene.add(this.lobbyStage.group);
+
     this.qualityTier = this.detectInitialQualityTier();
     this.applyQualityTier(this.qualityTier);
 
@@ -484,6 +489,7 @@ export class RivalsGame {
     this.syncMapButtons();
     this.bindEvents();
     this.updateScoreboard();
+    this.syncLobbyVisualMode();
 
     this.lastTime = performance.now();
     this.loop(this.lastTime);
@@ -574,12 +580,32 @@ export class RivalsGame {
       b.classList.toggle('active', b.dataset.prim === this.primaryWeapon);
     });
     this.updateSummaryBar();
+    this.syncLobbyVisualMode();
   }
 
   private updateSummaryBar(): void {
     this.refs.sumMap.textContent = MAP_NAMES[this.currentMapId];
     this.refs.sumMode.textContent = this.loadoutMode === 'classic' ? '4 TA QUROL' : '6 TA QUROL';
     this.refs.sumPrimary.textContent = WEAPONS[this.primaryWeapon].shortName;
+  }
+
+  private syncLobbyVisualMode(): void {
+    const isMenu = this.phase === 'menu';
+    document.body.classList.toggle('pubg-lobby', isMenu);
+    const activeTab =
+      this.refs.menuNav.querySelector<HTMLButtonElement>('.menu-tab.active')?.dataset.tab ?? 'play';
+    const panel = this.refs.overlay.querySelector('.panel');
+    panel?.classList.toggle('drawer-open', isMenu && activeTab !== 'play');
+    this.lobbyStage.group.visible = isMenu;
+    if (isMenu) {
+      this.weapons.setViewVisible(false);
+      const mateCount =
+        this.gameMode === 'online'
+          ? this.roomPlayers.filter((p) => p.slot !== this.net.slot && p.team === this.myTeam).length
+          : 0;
+      const team: 0 | 1 = this.gameMode === 'online' && this.net.roomCode ? this.myTeam : 0;
+      this.lobbyStage.setState(team, mateCount, this.primaryWeapon);
+    }
   }
 
   private switchMenuTab(tab: string): void {
@@ -589,6 +615,7 @@ export class RivalsGame {
     this.refs.overlay.querySelectorAll<HTMLElement>('.tab-pane').forEach((pane) => {
       pane.classList.toggle('active', pane.dataset.pane === tab);
     });
+    this.syncLobbyVisualMode();
   }
 
   private loadSettings(): void {
@@ -867,7 +894,8 @@ export class RivalsGame {
       const envMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
       envScene.add(new THREE.Mesh(envGeo, envMat));
       const nextEnv = this.pmrem.fromScene(envScene, 0.02);
-      this.envRT?.dispose();
+      this.lobbyStage.dispose();
+    this.envRT?.dispose();
       this.envRT = nextEnv;
       this.scene.environment = nextEnv.texture;
       envGeo.dispose();
@@ -900,6 +928,7 @@ export class RivalsGame {
       btn.classList.toggle('active', btn.dataset.map === this.currentMapId);
     });
     this.updateSummaryBar();
+    this.syncLobbyVisualMode();
   }
 
   private switchMap(id: MapId, save = true): void {
@@ -1123,6 +1152,24 @@ export class RivalsGame {
       this.diagOpen = !this.diagOpen;
       this.refs.perfDiag.classList.toggle('hidden', !this.diagOpen);
     });
+
+    this.refs.overlay.addEventListener('pointerdown', (e) => {
+      if (this.phase !== 'menu') return;
+      const target = e.target as HTMLElement;
+      if (
+        target.closest(
+          'button, input, label, select, .mp-card, .mp-room-pill, .menu-nav, .game-mode-tabs, .field-group, .summary-bar, .settings-box, .loadout-box, .controls-grid, .panel.drawer-open'
+        )
+      ) {
+        return;
+      }
+      this.lobbyStage.onDragStart(e.clientX);
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (this.phase === 'menu') this.lobbyStage.onDragMove(e.clientX);
+    });
+    window.addEventListener('pointerup', () => this.lobbyStage.onDragEnd());
+    window.addEventListener('pointercancel', () => this.lobbyStage.onDragEnd());
 
     // Runtime fallback: touch promotion + re-lock landscape fullscreen after phone unlock
     window.addEventListener(
@@ -1425,6 +1472,7 @@ export class RivalsGame {
       this.weapons.setTargets(enemyTargets);
     }
     this.renderRoomPlayersPanel();
+    this.syncLobbyVisualMode();
   }
 
   private clearRemotePlayers(): void {
@@ -1606,6 +1654,7 @@ export class RivalsGame {
       this.phase = 'menu';
       this.updateMapSelectorVisibility();
       this.updateScoreboard();
+      this.syncLobbyVisualMode();
     }
   }
 
@@ -1981,6 +2030,8 @@ export class RivalsGame {
   private enterPlaySession(): void {
     if (this.useTouch()) {
       this.isLocked = true;
+      this.lobbyStage.group.visible = false;
+      document.body.classList.remove('pubg-lobby');
       this.hideRelockPrompt();
       this.refs.overlay.classList.add('hidden');
       this.refs.hud.classList.remove('hidden');
@@ -2374,6 +2425,8 @@ export class RivalsGame {
     if (this.useTouch()) return;
     this.isLocked = document.pointerLockElement === this.renderer.domElement;
     if (this.isLocked) {
+      this.lobbyStage.group.visible = false;
+      document.body.classList.remove('pubg-lobby');
       this.refs.overlay.classList.add('hidden');
       this.refs.hud.classList.remove('hidden');
       this.refs.worldUi.classList.remove('hidden');
@@ -2480,19 +2533,11 @@ export class RivalsGame {
     }
 
     if (this.phase === 'menu') {
-      // Gentle cinematic preview orbit scaled to active map size
-      const angle = this.elapsed * 0.14;
-      const rx = this.arena.halfW * 1.12;
-      const rz = this.arena.halfL * 0.95;
-      const h = Math.max(15, this.arena.halfL * 0.42);
-      this.camera.position.set(
-        Math.sin(angle) * rx,
-        h + Math.sin(angle * 2) * 1.5,
-        Math.cos(angle) * rz
-      );
-      this.camera.lookAt(0, 3.2, 0);
+      // PUBG Mobile-style 3D showcase: hero operator + squad lineup standing on glowing pedestal
+      this.lobbyStage.updateCameraAndAnim(this.camera, this.elapsed);
       this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);
     } else if (this.isLocked) {
+      this.lobbyStage.group.visible = false;
       const isOnline = this.gameMode === 'online' && this.onlineMatchActive;
 
       // Phase timers (server drives round_start/fight/round_end in online mode!)
@@ -2883,6 +2928,7 @@ export class RivalsGame {
     this.touch.dispose();
     this.gyro.dispose();
     this.net.disconnect();
+    this.lobbyStage.dispose();
     this.envRT?.dispose();
     this.pmrem.dispose();
     this.ambientMotes.geometry.dispose();

@@ -2008,7 +2008,268 @@ body.touch-active .kill-feed {
   color: #ffffff;
 }
 
-/* Full-screen Professional Esports Lobby Mode */
+/* =====================================================
+   PUBG MOBILE-STYLE 3D CHARACTER LOBBY (Edge-Anchored)
+   Center ~60% stays completely open to showcase 3D hero!
+   ===================================================== */
+body.pubg-lobby .overlay {
+  background: linear-gradient(
+    90deg,
+    rgba(4, 8, 18, 0.56) 0%,
+    rgba(4, 8, 18, 0.0) 28%,
+    rgba(4, 8, 18, 0.0) 72%,
+    rgba(4, 8, 18, 0.56) 100%
+  );
+  backdrop-filter: none;
+  padding: 0;
+  pointer-events: none;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  pointer-events: none;
+  text-align: left;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .panel-header {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(16px, env(safe-area-inset-left));
+  margin: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  pointer-events: none;
+  text-shadow: 0 3px 16px rgba(0, 0, 0, 0.72);
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .panel-header .title {
+  font-size: 28px;
+  line-height: 1;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .subtitle {
+  display: none;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .menu-nav {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: auto;
+  display: inline-flex;
+  gap: 4px;
+  background: rgba(6, 11, 22, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  padding: 4px;
+  pointer-events: auto;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .menu-tab {
+  padding: 7px 14px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .summary-bar {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  margin: 0;
+  pointer-events: auto;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .game-mode-tabs {
+  position: fixed;
+  top: max(74px, calc(env(safe-area-inset-top) + 60px));
+  left: max(16px, env(safe-area-inset-left));
+  width: 248px;
+  margin: 0;
+  pointer-events: auto;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) #diff-group {
+  position: fixed;
+  top: max(122px, calc(env(safe-area-inset-top) + 108px));
+  left: max(16px, env(safe-area-inset-left));
+  width: 248px;
+  background: rgba(6, 11, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 10px;
+  pointer-events: auto;
+}
+
+/* Online Lobby floating side rails keeping center 3D hero completely clear! */
+body.pubg-lobby .panel:not(.drawer-open) .online-box {
+  position: static;
+  margin: 0;
+  pointer-events: none;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .mp-lobby-grid {
+  display: block;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .online-box.in-room .mp-lobby-grid {
+  display: none;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .mp-create-card {
+  position: fixed;
+  top: max(122px, calc(env(safe-area-inset-top) + 108px));
+  left: max(16px, env(safe-area-inset-left));
+  width: 268px;
+  max-height: calc(100vh - 205px);
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .mp-browser-card {
+  position: fixed;
+  top: max(68px, calc(env(safe-area-inset-top) + 56px));
+  right: max(16px, env(safe-area-inset-right));
+  width: 280px;
+  max-height: calc(100vh - 104px);
+  min-height: 180px;
+  pointer-events: auto;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .mp-status {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(6, 11, 22, 0.8);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  border-radius: 99px;
+  padding: 5px 14px;
+  font-size: 11px;
+  white-space: nowrap;
+  max-width: 56vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+/* Active 3v3 Room Stage pinned cleanly to left rail so your 3D squad stands in center! */
+body.pubg-lobby .panel:not(.drawer-open) .mp-room-pill {
+  position: fixed;
+  top: max(122px, calc(env(safe-area-inset-top) + 108px));
+  left: max(16px, env(safe-area-inset-left));
+  width: 286px;
+  max-height: calc(100vh - 210px);
+  overflow-y: auto;
+  padding: 11px;
+  pointer-events: auto;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .mp-players-list {
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .mp-vs-badge {
+  display: none;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .mp-slot-card {
+  padding: 5px 8px;
+  min-height: 36px;
+}
+
+/* Iconic PUBG Mobile bottom-left yellow START button! */
+body.pubg-lobby .panel:not(.drawer-open) .panel-footer {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: max(16px, env(safe-area-inset-left));
+  margin: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .play-btn {
+  width: 228px;
+  padding: 14px 20px;
+  font-size: 17px;
+  transform: skewX(-10deg);
+  border-radius: 6px;
+  box-shadow: 0 0 28px rgba(255, 179, 0, 0.55);
+}
+
+body.pubg-lobby .panel:not(.drawer-open) .hint {
+  display: none;
+}
+
+/* When switching to Maps / Settings / Controls inside lobby, open crisp center drawer */
+body.pubg-lobby .panel.drawer-open {
+  pointer-events: auto;
+  max-width: 620px;
+  background: rgba(9, 14, 26, 0.94);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  padding: 18px 22px;
+}
+
+/* Mobile landscape compact lobby framing so hero stands clear between side rails */
+@media (max-height: 500px) and (orientation: landscape) {
+  body.pubg-lobby .panel:not(.drawer-open) .panel-header .title {
+    font-size: 20px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .logo-tag {
+    display: none;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .menu-tab {
+    padding: 5px 9px;
+    font-size: 10px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .summary-bar {
+    display: none;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .game-mode-tabs {
+    top: max(48px, calc(env(safe-area-inset-top) + 38px));
+    width: 210px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) #diff-group,
+  body.pubg-lobby .panel:not(.drawer-open) .mp-create-card,
+  body.pubg-lobby .panel:not(.drawer-open) .mp-room-pill {
+    top: max(88px, calc(env(safe-area-inset-top) + 78px));
+    width: 222px;
+    max-height: calc(100vh - 150px);
+    padding: 8px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .mp-browser-card {
+    top: max(48px, calc(env(safe-area-inset-top) + 38px));
+    width: 230px;
+    max-height: calc(100vh - 64px);
+    padding: 8px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .play-btn {
+    width: 190px;
+    padding: 10px 14px;
+    font-size: 14px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .mp-status {
+    display: none;
+  }
+}
+
+/* Full-screen Professional Esports Lobby Mode (fallback / pause modal) */
 .panel.lobby-mode {
   max-width: min(1020px, 96vw);
   background: rgba(7, 12, 24, 0.92);
