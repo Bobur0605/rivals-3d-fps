@@ -135,7 +135,7 @@ export class RivalsGame {
   private readonly radar: MiniRadar;
   private readonly touch: TouchController;
   private readonly refs: GameHudRefs;
-  private readonly isTouchHardware = detectTouchDevice();
+  private isTouchHardware = detectTouchDevice();
   private touchPref: TouchPref = 'auto';
 
   private readonly slotEls = {} as Record<WeaponId, { root: HTMLElement; ammo: HTMLElement; key: HTMLElement }>;
@@ -586,6 +586,20 @@ export class RivalsGame {
       this.exitPlaySession();
     });
 
+    // Runtime fallback: any real finger touch promotes touch mode when set to AVTO
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType === 'touch' && !this.isTouchHardware) {
+          this.isTouchHardware = true;
+          if (this.isLocked && this.useTouch()) {
+            this.activateTouchUi();
+          }
+        }
+      },
+      { passive: true }
+    );
+
     this.refs.modeToggle.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.loadoutMode = (btn.dataset.mode === 'classic' ? 'classic' : 'all');
@@ -912,21 +926,40 @@ export class RivalsGame {
     }
   }
 
+  private activateTouchUi(): void {
+    this.refs.pauseBtn.classList.remove('hidden');
+    document.body.classList.add('touch-active');
+    this.touch.setVisible(true);
+  }
+
   private enterPlaySession(): void {
     if (this.useTouch()) {
       this.isLocked = true;
       this.refs.overlay.classList.add('hidden');
       this.refs.hud.classList.remove('hidden');
       this.refs.worldUi.classList.remove('hidden');
-      this.refs.pauseBtn.classList.remove('hidden');
-      document.body.classList.add('touch-active');
-      this.touch.setVisible(true);
-      document.documentElement.requestFullscreen?.().catch(() => {});
+      this.activateTouchUi();
+      try {
+        const res = document.documentElement.requestFullscreen?.();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {
+        // Ignore fullscreen errors on iOS / embedded WebViews
+      }
     } else {
       document.body.classList.remove('touch-active');
       this.touch.setVisible(false);
       this.refs.pauseBtn.classList.add('hidden');
-      this.renderer.domElement.requestPointerLock();
+      try {
+        this.renderer.domElement.requestPointerLock();
+      } catch {
+        // Fallback smoothly to touch mode if Pointer Lock is unsupported
+        this.isTouchHardware = true;
+        this.isLocked = true;
+        this.refs.overlay.classList.add('hidden');
+        this.refs.hud.classList.remove('hidden');
+        this.refs.worldUi.classList.remove('hidden');
+        this.activateTouchUi();
+      }
     }
   }
 

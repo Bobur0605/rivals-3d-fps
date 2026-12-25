@@ -25,7 +25,9 @@ export interface TouchCallbacks {
 export function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
   const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-  return coarse || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  const anyCoarse = window.matchMedia?.('(any-pointer: coarse)').matches ?? false;
+  const uaMobile = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(navigator.userAgent);
+  return coarse || anyCoarse || uaMobile || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 }
 
 /**
@@ -86,6 +88,8 @@ export class TouchController {
     this.sprint = false;
     this.crouchHeld = false;
     this.refs.joyKnob.style.transform = 'translate(-50%, -50%)';
+    this.refs.joyBase.style.left = '';
+    this.refs.joyBase.style.top = '';
     this.refs.joyBase.classList.remove('active');
     this.refs.fireBtn.classList.remove('pressed');
     this.refs.slideBtn.classList.remove('pressed');
@@ -99,16 +103,32 @@ export class TouchController {
   }
 
   private bind(): void {
-    // === Left Movement Joystick (floating on touch) ===
+    // Prevent iOS Safari / Android rubber-band scrolling on touch controls
+    this.on(
+      this.refs.layer,
+      'touchmove',
+      (e) => {
+        e.preventDefault();
+      },
+      { passive: false }
+    );
+
+    // === Left Movement Joystick (visible resting ring + floats to thumb) ===
     this.on(this.refs.joyZone, 'pointerdown', (e) => {
       const pe = e as PointerEvent;
       if (this.joyPointerId !== null) return;
       pe.preventDefault();
+      try {
+        this.refs.joyZone.setPointerCapture(pe.pointerId);
+      } catch {
+        // Ignore if capture unsupported
+      }
       this.joyPointerId = pe.pointerId;
       this.joyOriginX = pe.clientX;
       this.joyOriginY = pe.clientY;
       this.refs.joyBase.style.left = `${pe.clientX}px`;
       this.refs.joyBase.style.top = `${pe.clientY}px`;
+      this.refs.joyBase.style.bottom = 'auto';
       this.refs.joyBase.classList.add('active');
       this.refs.joyKnob.style.transform = 'translate(-50%, -50%)';
     });
@@ -146,6 +166,9 @@ export class TouchController {
         this.moveY = 0;
         this.sprint = false;
         this.refs.joyKnob.style.transform = 'translate(-50%, -50%)';
+        this.refs.joyBase.style.left = '';
+        this.refs.joyBase.style.top = '';
+        this.refs.joyBase.style.bottom = '';
         this.refs.joyBase.classList.remove('active');
       } else if (pe.pointerId === this.lookPointerId) {
         this.lookPointerId = null;
@@ -168,6 +191,11 @@ export class TouchController {
       const pe = e as PointerEvent;
       if (this.lookPointerId !== null) return;
       pe.preventDefault();
+      try {
+        this.refs.lookZone.setPointerCapture(pe.pointerId);
+      } catch {
+        // Ignore if capture unsupported
+      }
       this.lookPointerId = pe.pointerId;
       this.lookLastX = pe.clientX;
       this.lookLastY = pe.clientY;
