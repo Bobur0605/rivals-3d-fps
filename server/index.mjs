@@ -146,6 +146,38 @@ function teamCount(room, team) {
   return activePlayers(room).filter((p) => p.team === team).length;
 }
 
+function serializeScores(room) {
+  return room.players.map((p) => (p ? p.score : 0));
+}
+
+function serializeRoomList() {
+  const list = [];
+  for (const room of rooms.values()) {
+    const players = activePlayers(room);
+    if (players.length === 0) continue;
+    const host = room.players[room.hostSlot] || players[0];
+    list.push({
+      code: room.code,
+      hostName: host ? host.name : 'HOST',
+      mapId: room.mapId || 'arena',
+      playerCount: players.length,
+      maxPlayers: MAX_PLAYERS,
+      locked: Boolean(room.password),
+      phase: room.phase,
+    });
+  }
+  return list;
+}
+
+function broadcastRoomList() {
+  const payload = { type: 'room_list', rooms: serializeRoomList() };
+  for (const client of wss.clients) {
+    if (client.readyState === 1) {
+      send(client, payload);
+    }
+  }
+}
+
 function broadcastRoomUpdate(room) {
   broadcast(room, {
     type: 'room_update',
