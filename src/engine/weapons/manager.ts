@@ -242,6 +242,18 @@ export class WeaponManager {
     };
   }
 
+  public setTouchFire(held: boolean): void {
+    this.firingHeld = held;
+  }
+
+  public triggerFireTap(): void {
+    this.fireJustPressed = true;
+  }
+
+  public triggerSecondary(): void {
+    this.handleSecondaryAction();
+  }
+
   public clearInput(): void {
     this.firingHeld = false;
     this.fireJustPressed = false;

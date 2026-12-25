@@ -2,7 +2,7 @@
 <html lang="uz">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>RIVALS 3D — 1v1 Arena FPS</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -59,7 +59,10 @@
         </div>
 
         <div class="hud-top-right">
-          <div class="hud-pill hud-fps" id="fps-counter">60 FPS</div>
+          <div class="hud-top-actions">
+            <div class="hud-pill hud-fps" id="fps-counter">60 FPS</div>
+            <button id="pause-btn" class="pause-btn hidden" type="button" aria-label="Pauza">II</button>
+          </div>
           <div class="hud-pill hud-ping hidden" id="ping-counter">12 ms</div>
           <div id="kill-feed" class="kill-feed"></div>
         </div>
@@ -135,6 +138,25 @@
             <span><kbd>ESC</kbd> Pauza</span>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Mobile Touch Controls Layer -->
+    <div id="touch-layer" class="touch-layer hidden">
+      <div id="touch-joy-zone" class="touch-joy-zone">
+        <div id="touch-joy-base" class="touch-joy-base">
+          <div id="touch-joy-knob" class="touch-joy-knob"></div>
+        </div>
+      </div>
+
+      <div id="touch-look-zone" class="touch-look-zone"></div>
+
+      <div class="touch-actions">
+        <button id="touch-reload" class="t-btn t-reload" type="button">R</button>
+        <button id="touch-alt" class="t-btn t-alt dim" type="button">ADS</button>
+        <button id="touch-jump" class="t-btn t-jump" type="button">SAKRASH</button>
+        <button id="touch-slide" class="t-btn t-slide" type="button">SLIDE</button>
+        <button id="touch-fire" class="t-btn t-fire" type="button">OTISH</button>
       </div>
     </div>
 
@@ -288,6 +310,14 @@
               <input id="fov-slider" class="setting-slider" type="range" min="65" max="105" step="1" value="78" />
               <span class="setting-val" id="fov-value">78°</span>
             </label>
+            <div class="setting-touch-row">
+              <span class="setting-label">Telefon boshqaruvi</span>
+              <div class="touch-mode-toggle" id="touch-mode-toggle">
+                <button class="tm-btn active" data-tm="auto" type="button">AVTO</button>
+                <button class="tm-btn" data-tm="on" type="button">YOQILGAN</button>
+                <button class="tm-btn" data-tm="off" type="button">O'CHIRILGAN</button>
+              </div>
+            </div>
           </div>
           <button id="reset-settings-btn" class="reset-btn" type="button">STANDARTGA QAYTARISH</button>
         </section>

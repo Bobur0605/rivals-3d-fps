@@ -14,8 +14,10 @@ import {
   saveSettings as writeStoredSettings,
   type LoadoutMode,
   type PrimaryId,
+  type TouchPref,
 } from './settings';
 import { createSkyTexture } from './textures';
+import { detectTouchDevice, TouchController, type TouchRefs } from './touch';
 import type { ArenaData, MapId, MoveState } from './types';
 import { DIFFICULTIES, WEAPON_ORDER, WEAPONS, type Difficulty, type WeaponId } from './weapons/config';
 import { WeaponManager, type DamageEvent } from './weapons/manager';
@@ -109,6 +111,9 @@ export interface GameHudRefs {
   fovSlider: HTMLInputElement;
   fovValue: HTMLElement;
   resetSettingsBtn: HTMLButtonElement;
+  pauseBtn: HTMLButtonElement;
+  touchModeToggle: HTMLElement;
+  touch: TouchRefs;
 }
 
 export class RivalsGame {
@@ -128,7 +133,10 @@ export class RivalsGame {
   private readonly net: NetClient;
   private readonly weapons: WeaponManager;
   private readonly radar: MiniRadar;
+  private readonly touch: TouchController;
   private readonly refs: GameHudRefs;
+  private readonly isTouchHardware = detectTouchDevice();
+  private touchPref: TouchPref = 'auto';
 
   private readonly slotEls = {} as Record<WeaponId, { root: HTMLElement; ammo: HTMLElement; key: HTMLElement }>;
 
@@ -290,6 +298,23 @@ export class RivalsGame {
     this.detachPlayerInput = this.player.attachInput();
     this.detachWeaponInput = this.weapons.attachInput();
 
+    this.touch = new TouchController(refs.touch, {
+      onLook: (dx, dy) => this.player.applyLookDelta(dx, dy),
+      onFireChange: (held) => this.weapons.setTouchFire(held),
+      onFireTap: () => {
+        this.audio.unlock();
+        this.weapons.triggerFireTap();
+      },
+      onAlt: () => {
+        this.audio.unlock();
+        this.weapons.triggerSecondary();
+      },
+      onJump: () => this.player.triggerJump(),
+      onSlidePress: () => this.player.triggerSlidePress(),
+      onSlideHold: (held) => this.player.setTouchCrouch(held),
+      onReload: () => this.weapons.tryReload(),
+    });
+
     this.buildWeaponSlotsHud();
     this.loadSettings();
     this.applyLoadout();
@@ -321,6 +346,12 @@ export class RivalsGame {
       ammoEl.textContent = def.kind === 'melee' ? '∞' : String(def.magSize);
 
       root.append(keyEl, nameEl, ammoEl);
+      root.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.audio.unlock();
+        this.weapons.switchWeapon(id);
+      });
       this.refs.weaponSlots.appendChild(root);
       this.slotEls[id] = { root, ammo: ammoEl, key: keyEl };
     }
@@ -380,6 +411,8 @@ export class RivalsGame {
     this.loadoutMode = s.mode;
     this.primaryWeapon = s.primary;
     this.bot.difficulty = s.difficulty;
+    this.touchPref = s.touchMode;
+    this.syncTouchModeButtons();
     this.syncDifficultyButtons();
     if (s.mapId !== this.currentMapId) {
       this.switchMap(s.mapId, false);
@@ -400,6 +433,17 @@ export class RivalsGame {
       primary: this.primaryWeapon,
       mapId: this.currentMapId,
       difficulty: this.bot.difficulty,
+      touchMode: this.touchPref,
+    });
+  }
+
+  private useTouch(): boolean {
+    return this.touchPref === 'on' || (this.touchPref === 'auto' && this.isTouchHardware);
+  }
+
+  private syncTouchModeButtons(): void {
+    this.refs.touchModeToggle.querySelectorAll<HTMLButtonElement>('.tm-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tm === this.touchPref);
     });
   }
 
@@ -520,7 +564,26 @@ export class RivalsGame {
       this.applyAdsSensitivity(DEFAULT_SETTINGS.adsSens);
       this.applyVolume(DEFAULT_SETTINGS.volume);
       this.applyFov(DEFAULT_SETTINGS.fov);
+      this.touchPref = DEFAULT_SETTINGS.touchMode;
+      this.syncTouchModeButtons();
       this.saveSettings();
+    });
+
+    this.refs.touchModeToggle.querySelectorAll<HTMLButtonElement>('.tm-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tm = btn.dataset.tm;
+        if (tm === 'auto' || tm === 'on' || tm === 'off') {
+          this.touchPref = tm;
+          this.syncTouchModeButtons();
+          this.saveSettings();
+        }
+      });
+    });
+
+    this.refs.pauseBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.exitPlaySession();
     });
 
     this.refs.modeToggle.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
@@ -843,10 +906,37 @@ export class RivalsGame {
     if (msg.type === 'opponent_left') {
       this.onlineMatchActive = false;
       this.phase = 'menu';
-      if (document.pointerLockElement) document.exitPointerLock();
+      this.exitPlaySession();
       this.refs.mpStatus.textContent = msg.message;
       this.refs.playBtn.classList.add('hidden');
     }
+  }
+
+  private enterPlaySession(): void {
+    if (this.useTouch()) {
+      this.isLocked = true;
+      this.refs.overlay.classList.add('hidden');
+      this.refs.hud.classList.remove('hidden');
+      this.refs.worldUi.classList.remove('hidden');
+      this.refs.pauseBtn.classList.remove('hidden');
+      document.body.classList.add('touch-active');
+      this.touch.setVisible(true);
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.body.classList.remove('touch-active');
+      this.touch.setVisible(false);
+      this.refs.pauseBtn.classList.add('hidden');
+      this.renderer.domElement.requestPointerLock();
+    }
+  }
+
+  private exitPlaySession(): void {
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock();
+      return;
+    }
+    this.isLocked = false;
+    this.handleSessionPaused();
   }
 
   private readonly onPlayClick = (): void => {
@@ -858,14 +948,14 @@ export class RivalsGame {
         return;
       }
       if (this.onlineMatchActive) {
-        this.renderer.domElement.requestPointerLock();
+        this.enterPlaySession();
       }
       return;
     }
     if (this.phase === 'menu' || this.phase === 'match_end') {
       this.startNewMatch();
     }
-    this.renderer.domElement.requestPointerLock();
+    this.enterPlaySession();
   };
 
   private readonly onRestartClick = (): void => {
@@ -875,7 +965,7 @@ export class RivalsGame {
       return;
     }
     this.startNewMatch();
-    this.renderer.domElement.requestPointerLock();
+    this.enterPlaySession();
   };
 
   private startNewMatch(): void {
@@ -1073,35 +1163,43 @@ export class RivalsGame {
   };
 
   private readonly onPointerLockChange = (): void => {
+    if (this.useTouch()) return;
     this.isLocked = document.pointerLockElement === this.renderer.domElement;
     if (this.isLocked) {
       this.refs.overlay.classList.add('hidden');
       this.refs.hud.classList.remove('hidden');
       this.refs.worldUi.classList.remove('hidden');
     } else {
-      this.player.clearInputs();
-      this.weapons.clearInput();
-      this.refs.scopeOverlay.classList.add('hidden');
-      this.refs.hud.classList.add('hidden');
-      this.refs.worldUi.classList.add('hidden');
-      this.refs.overlay.classList.remove('hidden');
-
-      if (this.phase === 'match_end') {
-        this.switchMenuTab('play');
-        this.openMatchEndOverlay();
-      } else if (this.phase !== 'menu') {
-        this.switchMenuTab('play');
-        this.refs.overlayTag.textContent = 'PAUZA';
-        this.refs.overlayTitle.innerHTML = 'RIVALS<span>3D</span>';
-        this.refs.overlaySubtitle.textContent =
-          "O'yin to'xtatilgan. Sozlamalarni o'zgartiring yoki davom eting.";
-        this.refs.statsRow.classList.add('hidden');
-        this.refs.diffGroup.classList.toggle('hidden', this.gameMode === 'online');
-        this.refs.playBtn.textContent = 'DAVOM ETISH';
-        this.refs.restartBtn.classList.toggle('hidden', this.gameMode === 'online');
-      }
+      this.handleSessionPaused();
     }
   };
+
+  private handleSessionPaused(): void {
+    this.player.clearInputs();
+    this.weapons.clearInput();
+    this.touch.setVisible(false);
+    document.body.classList.remove('touch-active');
+    this.refs.pauseBtn.classList.add('hidden');
+    this.refs.scopeOverlay.classList.add('hidden');
+    this.refs.hud.classList.add('hidden');
+    this.refs.worldUi.classList.add('hidden');
+    this.refs.overlay.classList.remove('hidden');
+
+    if (this.phase === 'match_end') {
+      this.switchMenuTab('play');
+      this.openMatchEndOverlay();
+    } else if (this.phase !== 'menu') {
+      this.switchMenuTab('play');
+      this.refs.overlayTag.textContent = 'PAUZA';
+      this.refs.overlayTitle.innerHTML = 'RIVALS<span>3D</span>';
+      this.refs.overlaySubtitle.textContent =
+        "O'yin to'xtatilgan. Sozlamalarni o'zgartiring yoki davom eting.";
+      this.refs.statsRow.classList.add('hidden');
+      this.refs.diffGroup.classList.toggle('hidden', this.gameMode === 'online');
+      this.refs.playBtn.textContent = 'DAVOM ETISH';
+      this.refs.restartBtn.classList.toggle('hidden', this.gameMode === 'online');
+    }
+  }
 
   private openMatchEndOverlay(): void {
     const won = this.playerScore >= TARGET_ROUNDS;
@@ -1199,13 +1297,17 @@ export class RivalsGame {
       } else if (this.phase === 'match_end') {
         this.phaseTimer -= dt;
         if (this.phaseTimer <= 0) {
-          document.exitPointerLock();
+          this.exitPlaySession();
         }
       }
 
       const combatActive = this.phase === 'playing';
       const playerCanMove =
         this.phase === 'playing' || (this.phase === 'round_end' && !this.player.dead);
+
+      if (this.useTouch()) {
+        this.player.setTouchMove(this.touch.moveX, this.touch.moveY, this.touch.sprint);
+      }
 
       const hudState = this.player.update(dt, playerCanMove);
       const weaponHud = this.weapons.update(dt, combatActive, hudState.speed);
@@ -1369,6 +1471,9 @@ export class RivalsGame {
         weaponHud.dashCooldownRatio <= 0 ? 'RMB: DASH TAYYOR' : 'DASH TIKLANMOQDA...';
     }
     this.refs.scopeHint.classList.toggle('hidden', def.id !== 'sniper');
+    if (this.useTouch()) {
+      this.touch.setAltLabel(def.id === 'sniper' ? 'SCOPE' : def.id === 'katana' ? 'DASH' : null);
+    }
 
     // Update weapon slot strip
     for (const id of WEAPON_ORDER) {
@@ -1388,6 +1493,7 @@ export class RivalsGame {
     this.refs.restartBtn.removeEventListener('click', this.onRestartClick);
     this.detachPlayerInput();
     this.detachWeaponInput();
+    this.touch.dispose();
     this.net.disconnect();
     this.renderer.dispose();
   }

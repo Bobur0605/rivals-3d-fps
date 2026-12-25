@@ -68,6 +68,12 @@ export class PlayerController {
   private jumpPressedThisFrame = false;
   private crouchPressedThisFrame = false;
 
+  // Virtual touch controls input
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private touchSprint = false;
+  private touchCrouch = false;
+
   private readonly forward = new THREE.Vector3();
   private readonly right = new THREE.Vector3();
   private readonly wishDir = new THREE.Vector3();
@@ -104,12 +110,7 @@ export class PlayerController {
 
     const onMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement === null || this.dead) return;
-      const step = this.sensitivity * this.sensScale;
-      this.yaw -= e.movementX * step;
-      this.pitch -= e.movementY * step;
-      const maxPitch = Math.PI / 2 - 0.04;
-      if (this.pitch > maxPitch) this.pitch = maxPitch;
-      if (this.pitch < -maxPitch) this.pitch = -maxPitch;
+      this.applyLookDelta(e.movementX, e.movementY);
     };
 
     const onBlur = () => {
@@ -133,6 +134,38 @@ export class PlayerController {
     this.keys.clear();
     this.jumpPressedThisFrame = false;
     this.crouchPressedThisFrame = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+    this.touchCrouch = false;
+  }
+
+  public applyLookDelta(dx: number, dy: number): void {
+    if (this.dead) return;
+    const step = this.sensitivity * this.sensScale;
+    this.yaw -= dx * step;
+    this.pitch -= dy * step;
+    const maxPitch = Math.PI / 2 - 0.04;
+    if (this.pitch > maxPitch) this.pitch = maxPitch;
+    if (this.pitch < -maxPitch) this.pitch = -maxPitch;
+  }
+
+  public setTouchMove(moveX: number, moveY: number, sprint: boolean): void {
+    this.touchMoveX = moveX;
+    this.touchMoveY = moveY;
+    this.touchSprint = sprint;
+  }
+
+  public setTouchCrouch(held: boolean): void {
+    this.touchCrouch = held;
+  }
+
+  public triggerJump(): void {
+    if (!this.dead) this.jumpPressedThisFrame = true;
+  }
+
+  public triggerSlidePress(): void {
+    if (!this.dead) this.crouchPressedThisFrame = true;
   }
 
   public respawn(spawn: SpawnPoint): void {
@@ -222,16 +255,21 @@ export class PlayerController {
       return { moveState: 'idle', speed: 0, grounded: this.grounded, sliding: false };
     }
 
-    // Read directional input
-    const moveForward =
+    // Read directional input (keyboard + virtual touch joystick)
+    let moveForward =
       (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-    const moveRight =
+    let moveRight =
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
 
-    const wantsSprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const holdingCrouch = this.keys.has('KeyC') || this.keys.has('ControlLeft');
+    if (Math.abs(this.touchMoveY) > 0.05) moveForward = this.touchMoveY;
+    if (Math.abs(this.touchMoveX) > 0.05) moveRight = this.touchMoveX;
+
+    const wantsSprint =
+      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint;
+    const holdingCrouch =
+      this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.touchCrouch;
 
     this.forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this.right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));

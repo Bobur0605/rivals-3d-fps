@@ -4,6 +4,7 @@ import type { Difficulty } from './weapons/config';
 
 export type LoadoutMode = 'all' | 'classic';
 export type PrimaryId = 'rifle' | 'shotgun' | 'sniper';
+export type TouchPref = 'auto' | 'on' | 'off';
 
 export interface GameSettings {
   sens: number; // 0.2 - 3.0 multiplier
@@ -14,6 +15,7 @@ export interface GameSettings {
   primary: PrimaryId;
   mapId: MapId;
   difficulty: Difficulty;
+  touchMode: TouchPref;
 }
 
 export const SETTINGS_KEY = 'rivals3d_settings';
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   primary: 'rifle',
   mapId: 'arena',
   difficulty: 'medium',
+  touchMode: 'auto',
 };
 
 function clamp(v: number, min: number, max: number): number {
@@ -64,6 +67,9 @@ export function loadSettings(): GameSettings {
     }
     if (parsed.difficulty === 'easy' || parsed.difficulty === 'medium' || parsed.difficulty === 'hard') {
       out.difficulty = parsed.difficulty;
+    }
+    if (parsed.touchMode === 'auto' || parsed.touchMode === 'on' || parsed.touchMode === 'off') {
+      out.touchMode = parsed.touchMode;
     }
   } catch {
     // Ignore storage access errors

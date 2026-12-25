@@ -78,4 +78,18 @@ new RivalsGame(canvas, {
   fovSlider: document.getElementById('fov-slider') as HTMLInputElement,
   fovValue: document.getElementById('fov-value')!,
   resetSettingsBtn: document.getElementById('reset-settings-btn') as HTMLButtonElement,
+  pauseBtn: document.getElementById('pause-btn') as HTMLButtonElement,
+  touchModeToggle: document.getElementById('touch-mode-toggle')!,
+  touch: {
+    layer: document.getElementById('touch-layer')!,
+    joyZone: document.getElementById('touch-joy-zone')!,
+    joyBase: document.getElementById('touch-joy-base')!,
+    joyKnob: document.getElementById('touch-joy-knob')!,
+    lookZone: document.getElementById('touch-look-zone')!,
+    fireBtn: document.getElementById('touch-fire')!,
+    altBtn: document.getElementById('touch-alt')!,
+    jumpBtn: document.getElementById('touch-jump')!,
+    slideBtn: document.getElementById('touch-slide')!,
+    reloadBtn: document.getElementById('touch-reload')!,
+  },
 });
