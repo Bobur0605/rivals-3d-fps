@@ -54,13 +54,13 @@ export const BASE_SENSITIVITY = 0.0022;
 
 export function getDefaultHudLayout(leftHanded = false): MobileHudLayout {
   const base: MobileHudLayout = {
-    joy: { xPct: 14, yPct: 74, scale: 1.0 },
-    fire: { xPct: 89, yPct: 72, scale: 1.0 },
-    alt: { xPct: 88, yPct: 48, scale: 1.0 },
-    jump: { xPct: 76, yPct: 60, scale: 1.0 },
-    slide: { xPct: 77, yPct: 80, scale: 1.0 },
-    reload: { xPct: 79, yPct: 41, scale: 1.0 },
-    slots: { xPct: 50, yPct: 91, scale: 1.0 },
+    joy: { xPct: 14, yPct: 65, scale: 1.0 },
+    fire: { xPct: 89, yPct: 76, scale: 1.0 },
+    alt: { xPct: 90, yPct: 47, scale: 1.0 },
+    jump: { xPct: 76, yPct: 62, scale: 1.0 },
+    slide: { xPct: 76, yPct: 83, scale: 1.0 },
+    reload: { xPct: 80, yPct: 44, scale: 1.0 },
+    slots: { xPct: 48, yPct: 90, scale: 1.0 },
   };
   if (!leftHanded) return base;
   return {
@@ -70,7 +70,7 @@ export function getDefaultHudLayout(leftHanded = false): MobileHudLayout {
     jump: { xPct: 100 - base.jump.xPct, yPct: base.jump.yPct, scale: 1.0 },
     slide: { xPct: 100 - base.slide.xPct, yPct: base.slide.yPct, scale: 1.0 },
     reload: { xPct: 100 - base.reload.xPct, yPct: base.reload.yPct, scale: 1.0 },
-    slots: { xPct: 50, yPct: base.slots.yPct, scale: 1.0 },
+    slots: { xPct: 52, yPct: base.slots.yPct, scale: 1.0 },
   };
 }
 

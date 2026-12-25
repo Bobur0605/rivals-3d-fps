@@ -68,8 +68,8 @@ export class TouchController {
 
   private readonly refs: TouchRefs;
   private readonly cb: TouchCallbacks;
-  private readonly baseJoyRadius = 46;
-  private activeJoyRadius = 46;
+  private readonly baseJoyRadius = 64;
+  private activeJoyRadius = 64;
 
   private layout: MobileHudLayout = getDefaultHudLayout(false);
   private savedLayoutSnapshot: MobileHudLayout = getDefaultHudLayout(false);
@@ -187,16 +187,16 @@ export class TouchController {
     s.bottom = '';
     s.transform = '';
     s.removeProperty('--touch-opacity');
+    document.body.style.removeProperty('--slots-x');
+    document.body.style.removeProperty('--slots-y');
   }
 
   public setAltLabel(label: string | null): void {
-    if (label) {
-      this.refs.altBtn.textContent = label;
-      this.refs.altBtn.classList.remove('dim');
-    } else {
-      this.refs.altBtn.textContent = 'ADS';
-      this.refs.altBtn.classList.add('dim');
-    }
+    const lbl = this.refs.altBtn.querySelector('.t-lbl');
+    const text = label || 'ADS';
+    if (lbl) lbl.textContent = text;
+    else this.refs.altBtn.textContent = text;
+    this.refs.altBtn.classList.toggle('dim', !label);
   }
 
   private getElementNode(id: HudElementId): HTMLElement {
@@ -261,6 +261,9 @@ export class TouchController {
 
       if (id === 'joy') {
         this.activeJoyRadius = this.baseJoyRadius * finalScale;
+      } else if (id === 'slots') {
+        document.body.style.setProperty('--slots-x', `${pos.xPct}%`);
+        document.body.style.setProperty('--slots-y', `${pos.yPct}%`);
       }
     }
   }
@@ -276,6 +279,7 @@ export class TouchController {
     this.crouchHeld = false;
     this.refs.joyKnob.style.transform = 'translate(-50%, -50%)';
     this.refs.joyBase.classList.remove('active');
+    this.refs.joyBase.classList.remove('sprinting');
     this.refs.fireBtn.classList.remove('pressed');
     this.refs.slideBtn.classList.remove('pressed');
     this.cb.onFireChange(false);
@@ -416,6 +420,7 @@ export class TouchController {
           this.moveY = -ny * mag;
           this.sprint = mag > 0.72;
         }
+        this.refs.joyBase.classList.toggle('sprinting', this.sprint);
       } else if (pe.pointerId === this.lookPointerId) {
         const dx = pe.clientX - this.lookLastX;
         const dy = pe.clientY - this.lookLastY;
@@ -451,6 +456,7 @@ export class TouchController {
         this.sprint = false;
         this.refs.joyKnob.style.transform = 'translate(-50%, -50%)';
         this.refs.joyBase.classList.remove('active');
+        this.refs.joyBase.classList.remove('sprinting');
         this.applyLayout();
       } else if (pe.pointerId === this.lookPointerId) {
         this.lookPointerId = null;

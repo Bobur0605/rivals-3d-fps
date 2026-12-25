@@ -356,6 +356,23 @@ export class RivalsGame {
     this.loop(this.lastTime);
   }
 
+  private getWeaponSilhouetteSvg(id: WeaponId): string {
+    switch (id) {
+      case 'rifle':
+        return '<svg class="w-slot-icon" viewBox="0 0 48 20" aria-hidden="true"><path fill="currentColor" d="M2 11h6l2-3h18l2-2h4v2h11v2H34v2h-7l-2 6h-4l1-6h-6l-2 4h-3l1-4H4l-2 2z"/></svg>';
+      case 'shotgun':
+        return '<svg class="w-slot-icon" viewBox="0 0 48 20" aria-hidden="true"><path fill="currentColor" d="M2 13l4-4h39v2.8H26v1.6h-7v-1.6h-5l-4 4.2H4z"/><rect x="21" y="11" width="9" height="2.4" rx="1" fill="currentColor" opacity="0.65"/></svg>';
+      case 'sniper':
+        return '<svg class="w-slot-icon" viewBox="0 0 48 20" aria-hidden="true"><path fill="currentColor" d="M2 12l5-3h10V6.5h12V9h17v1.8H30v1.8h-9l-2 4.4h-3.2l1-4.4H9l-3 3.4H2z"/><rect x="17" y="4.8" width="12" height="2" rx="1" fill="currentColor"/></svg>';
+      case 'pistol':
+        return '<svg class="w-slot-icon" viewBox="0 0 48 20" aria-hidden="true"><path fill="currentColor" d="M12 5h22v4.8H22.5l-2.6 8.2h-4.4l2.1-8.2H12z"/><rect x="22" y="9.8" width="5" height="2" rx="1" fill="currentColor" opacity="0.7"/></svg>';
+      case 'katana':
+        return '<svg class="w-slot-icon" viewBox="0 0 48 20" aria-hidden="true"><path fill="currentColor" d="M6 15.5l10-3.2L17.5 14l-10 3.3z"/><rect x="16.5" y="9" width="2.6" height="8" rx="1" transform="rotate(-18 17.8 13)" fill="currentColor"/><path fill="currentColor" d="M19 10.6L43 3.5l1.5 1.1L20 13z"/></svg>';
+      case 'grenade':
+        return '<svg class="w-slot-icon" viewBox="0 0 48 20" aria-hidden="true"><rect x="21" y="2.5" width="6" height="3" rx="1" fill="currentColor"/><circle cx="29" cy="4.2" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><ellipse cx="24" cy="12" rx="6.2" ry="6.6" fill="currentColor"/><path d="M18.5 10h11M18.5 14h11" stroke="rgba(10,15,28,0.65)" stroke-width="1.2"/></svg>';
+    }
+  }
+
   private buildWeaponSlotsHud(): void {
     this.refs.weaponSlots.innerHTML = '';
     for (const id of WEAPON_ORDER) {
@@ -367,6 +384,10 @@ export class RivalsGame {
       keyEl.className = 'w-slot-key';
       keyEl.textContent = String(def.slot);
 
+      const iconWrap = document.createElement('div');
+      iconWrap.className = 'w-slot-svg-wrap';
+      iconWrap.innerHTML = this.getWeaponSilhouetteSvg(id);
+
       const nameEl = document.createElement('div');
       nameEl.className = 'w-slot-name';
       nameEl.textContent = def.shortName;
@@ -375,7 +396,7 @@ export class RivalsGame {
       ammoEl.className = 'w-slot-ammo';
       ammoEl.textContent = def.kind === 'melee' ? '∞' : String(def.magSize);
 
-      root.append(keyEl, nameEl, ammoEl);
+      root.append(keyEl, iconWrap, nameEl, ammoEl);
       root.addEventListener('pointerdown', (e) => {
         if (this.touch.isEditing()) return;
         e.preventDefault();
