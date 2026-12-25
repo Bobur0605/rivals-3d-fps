@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { sampleRampHeight } from './arena';
 import { raycastBox, type RayHit } from './collision';
-import type { BoxCollider, SpawnPoint } from './types';
+import type { ArenaData, BoxCollider, SpawnPoint } from './types';
 import type { WeaponId } from './weapons/config';
 
 export interface RemoteHitResult {
@@ -28,6 +29,8 @@ export class RemotePlayer {
   private walkAnim = 0;
   private hitFlashTimer = 0;
   private deathFall = 0;
+  private deathVelY = 0;
+  private arena: ArenaData | null = null;
   private lastX = 0;
   private lastZ = 0;
 
@@ -42,6 +45,7 @@ export class RemotePlayer {
   private readonly gunBlade: THREE.Mesh;
 
   constructor() {
+    this.group.rotation.order = 'YXZ';
     const addPart = (mesh: THREE.Mesh, color: number, parent: THREE.Object3D) => {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -157,6 +161,34 @@ export class RemotePlayer {
     this.rightArm.add(this.gunBlade);
   }
 
+  public setArena(arena: ArenaData): void {
+    this.arena = arena;
+  }
+
+  private findDeathGroundY(): number {
+    if (!this.arena) return 0;
+    const x = this.position.x;
+    const z = this.position.z;
+    const maxCheckY = this.position.y + 0.5;
+    let bestY = 0;
+    for (const box of this.arena.colliders) {
+      if (box.maxY > maxCheckY) continue;
+      if (
+        x + 0.45 > box.minX &&
+        x - 0.45 < box.maxX &&
+        z + 0.45 > box.minZ &&
+        z - 0.45 < box.maxZ
+      ) {
+        if (box.maxY > bestY) bestY = box.maxY;
+      }
+    }
+    for (const ramp of this.arena.ramps) {
+      const rh = sampleRampHeight(ramp, x, z);
+      if (rh !== null && rh <= maxCheckY && rh > bestY) bestY = rh;
+    }
+    return bestY;
+  }
+
   public reset(spawn: SpawnPoint): void {
     this.position.set(spawn.x, spawn.y + 0.02, spawn.z);
     this.targetPos.copy(this.position);
@@ -167,8 +199,10 @@ export class RemotePlayer {
     this.hp = this.maxHp;
     this.alive = true;
     this.deathFall = 0;
+    this.deathVelY = 0;
     this.hitFlashTimer = 0;
     this.crouchLerp = 0;
+    this.torsoGroup.position.y = 0;
     this.group.position.copy(this.position);
     this.group.rotation.set(0, this.yaw, 0);
     this.restoreColors();
@@ -292,9 +326,19 @@ export class RemotePlayer {
     }
 
     if (!this.alive) {
-      this.deathFall = Math.min(1, this.deathFall + dt * 3.8);
-      this.group.rotation.x = -this.deathFall * (Math.PI / 2 - 0.1);
-      this.group.position.set(this.position.x, this.position.y + 0.12 * (1 - this.deathFall), this.position.z);
+      this.deathFall = Math.min(1, this.deathFall + dt * 4.2);
+      const ease = 1 - Math.pow(1 - this.deathFall, 2);
+      // Drop corpse with gravity onto floor/platform/ramp so mid-air kills never float!
+      const supportY = this.findDeathGroundY();
+      this.deathVelY -= 30 * dt;
+      this.position.y += this.deathVelY * dt;
+      if (this.position.y < supportY) {
+        this.position.y = supportY;
+        this.deathVelY = 0;
+      }
+      // Lie completely flat (-PI/2) flush against the ground surface
+      this.group.rotation.set(-ease * (Math.PI / 2), this.yaw, 0);
+      this.group.position.set(this.position.x, this.position.y + 0.22 * ease, this.position.z);
       return;
     }
 

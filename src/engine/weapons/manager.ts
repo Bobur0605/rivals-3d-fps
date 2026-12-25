@@ -582,7 +582,7 @@ export class WeaponManager {
       pos,
       vel,
       angVel,
-      fuse: 1.55,
+      fuse: 1.75,
       grounded: false,
       bounces: 0,
       ledMat,
@@ -594,8 +594,8 @@ export class WeaponManager {
     this.audio.playGrenadeThrow();
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
-    // Slight upward throw loft (mirrors CS2's crisp overhead HE release angle)
-    const throwDir = forward.clone().add(new THREE.Vector3(0, 0.21, 0)).normalize();
+    // Crisp upward release loft for long tactical arcs (CS2 overhead throw feel)
+    const throwDir = forward.clone().add(new THREE.Vector3(0, 0.25, 0)).normalize();
     // Release slightly from the player's right hand
     const pos = this.camera.position
       .clone()
@@ -605,7 +605,7 @@ export class WeaponManager {
 
     // Inherit player movement momentum (run-throw, jump-throw, strafe curve like CS2!)
     const pVel = this.player.velocity;
-    const vel = throwDir.multiplyScalar(20.2);
+    const vel = throwDir.multiplyScalar(28.5);
     vel.x += pVel.x * 0.72;
     vel.y += Math.max(-2.5, Math.min(8.5, pVel.y * 0.42));
     vel.z += pVel.z * 0.72;
@@ -617,7 +617,7 @@ export class WeaponManager {
   private updateGrenades(dt: number): void {
     const RADIUS = 0.2;
     const GRAVITY = 29.5;
-    const AIR_DRAG = Math.exp(-0.22 * dt);
+    const AIR_DRAG = Math.exp(-0.12 * dt);
     const WALL_RESTITUTION = 0.46;
     const FLOOR_RESTITUTION = 0.42;
     const WALL_FRICTION = 0.78;

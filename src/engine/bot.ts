@@ -65,6 +65,7 @@ export class RivalBot {
 
   constructor(arena: ArenaData) {
     this.arena = arena;
+    this.group.rotation.order = 'YXZ';
 
     const addPart = (mesh: THREE.Mesh, color: number, parent: THREE.Object3D) => {
       mesh.castShadow = true;
@@ -297,6 +298,28 @@ export class RivalBot {
     }
   }
 
+  private findSupportY(x: number, z: number, maxCheckY: number): number {
+    let bestY = 0;
+    for (const box of this.arena.colliders) {
+      if (box.maxY > maxCheckY) continue;
+      if (
+        x + BOT_RADIUS * 0.85 > box.minX &&
+        x - BOT_RADIUS * 0.85 < box.maxX &&
+        z + BOT_RADIUS * 0.85 > box.minZ &&
+        z - BOT_RADIUS * 0.85 < box.maxZ
+      ) {
+        if (box.maxY > bestY) bestY = box.maxY;
+      }
+    }
+    for (const ramp of this.arena.ramps) {
+      const rh = sampleRampHeight(ramp, x, z);
+      if (rh !== null && rh <= maxCheckY && rh > bestY) {
+        bestY = rh;
+      }
+    }
+    return bestY;
+  }
+
   public update(
     dt: number,
     playerPos: THREE.Vector3,
@@ -311,9 +334,19 @@ export class RivalBot {
     }
 
     if (!this.alive) {
-      this.deathFall = Math.min(1, this.deathFall + dt * 3.8);
-      this.group.rotation.x = -this.deathFall * (Math.PI / 2 - 0.1);
-      this.group.position.set(this.position.x, this.position.y + 0.12 * (1 - this.deathFall), this.position.z);
+      this.deathFall = Math.min(1, this.deathFall + dt * 4.2);
+      const ease = 1 - Math.pow(1 - this.deathFall, 2);
+      // Drop corpse with gravity onto floor/platform/ramp so mid-air kills never float!
+      const supportY = this.findSupportY(this.position.x, this.position.z, this.position.y + 0.5);
+      this.velocity.y -= 30 * dt;
+      this.position.y += this.velocity.y * dt;
+      if (this.position.y < supportY) {
+        this.position.y = supportY;
+        this.velocity.y = 0;
+      }
+      // Lie completely flat (-PI/2) flush against the ground surface
+      this.group.rotation.set(-ease * (Math.PI / 2), this.yaw, 0);
+      this.group.position.set(this.position.x, this.position.y + 0.22 * ease, this.position.z);
       return null;
     }
 

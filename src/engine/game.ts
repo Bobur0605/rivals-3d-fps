@@ -340,6 +340,7 @@ export class RivalsGame {
     this.scene.add(this.bot.group);
 
     this.remotePlayer = new RemotePlayer();
+    this.remotePlayer.setArena(this.arena);
     this.remotePlayer.group.visible = false;
     this.scene.add(this.remotePlayer.group);
 
@@ -875,6 +876,7 @@ export class RivalsGame {
 
     this.player.setArena(this.arena);
     this.bot.setArena(this.arena);
+    this.remotePlayer.setArena(this.arena);
     this.weapons.setArena(this.arena);
     this.radar.setArena(this.arena);
 
