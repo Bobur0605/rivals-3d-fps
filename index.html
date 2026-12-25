@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RIVALS 3D — 1v1 Arena FPS</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Damage Vignette -->
+    <div id="damage-vignette" class="damage-vignette"></div>
+
+    <!-- Sniper ADS Scope Overlay -->
+    <div id="scope-overlay" class="scope-overlay hidden">
+      <div class="scope-h"></div>
+      <div class="scope-v"></div>
+      <div class="scope-ring"></div>
+      <div class="scope-dot"></div>
+    </div>
+
+    <!-- Floating World Projections (Bot HP bar + Damage numbers) -->
+    <div id="world-ui" class="world-ui hidden">
+      <div id="bot-label" class="bot-label hidden">
+        <span class="bot-name">RIVAL BOT</span>
+        <div class="bot-hp-track">
+          <div id="bot-hp-fill" class="bot-hp-fill"></div>
+        </div>
+      </div>
+      <div id="damage-layer" class="damage-layer"></div>
+    </div>
+
+    <!-- In-game HUD -->
+    <div id="hud" class="hud hidden">
+      <!-- Top Scoreboard -->
+      <div class="hud-top">
+        <div class="hud-top-left">
+          <div class="hud-pill hud-stage">
+            <span class="badge">ARENA</span>
+            <span class="label" id="diff-label">O'RTA</span>
+          </div>
+          <canvas id="radar-canvas" class="radar-canvas"></canvas>
+        </div>
+
+        <div class="scoreboard">
+          <div class="sb-team sb-player">
+            <span class="sb-name">SIZ</span>
+            <span class="sb-score" id="player-score">0</span>
+          </div>
+          <div class="sb-mid">
+            <div class="sb-round" id="round-label">RAUND 1</div>
+            <div class="sb-target">5 GACHA</div>
+          </div>
+          <div class="sb-team sb-bot">
+            <span class="sb-score" id="bot-score">0</span>
+            <span class="sb-name">BOT</span>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="hud-pill hud-fps" id="fps-counter">60 FPS</div>
+          <div class="hud-pill hud-ping hidden" id="ping-counter">12 ms</div>
+          <div id="kill-feed" class="kill-feed"></div>
+        </div>
+      </div>
+
+      <!-- Directional Damage Indicator -->
+      <div id="damage-dir" class="damage-dir">
+        <span class="damage-arc"></span>
+      </div>
+
+      <!-- Center Countdown / Round Banner -->
+      <div id="center-banner" class="center-banner hidden">
+        <div id="banner-main" class="banner-main">3</div>
+        <div id="banner-sub" class="banner-sub"></div>
+      </div>
+
+      <!-- Dynamic Crosshair + Hitmarker -->
+      <div class="crosshair" id="crosshair" aria-hidden="true">
+        <span class="ch-line ch-top"></span>
+        <span class="ch-line ch-bottom"></span>
+        <span class="ch-line ch-left"></span>
+        <span class="ch-line ch-right"></span>
+        <span class="ch-dot"></span>
+      </div>
+      <div class="hitmarker" id="hitmarker" aria-hidden="true">
+        <span class="hm-a"></span>
+        <span class="hm-b"></span>
+        <span class="hm-c"></span>
+        <span class="hm-d"></span>
+      </div>
+
+      <!-- Bottom HUD -->
+      <div class="hud-bottom">
+        <!-- Player HP + Movement -->
+        <div class="hud-left">
+          <div class="hp-card">
+            <div class="hp-header">
+              <span class="hp-title">HP</span>
+              <span class="hp-value" id="hp-value">100</span>
+            </div>
+            <div class="hp-track">
+              <div class="hp-fill" id="hp-fill"></div>
+            </div>
+          </div>
+          <div class="hud-state-wrap">
+            <div class="hud-pill state-pill" id="move-state">TURISH</div>
+            <div class="hud-pill speed-pill" id="speed-meter">0 m/s</div>
+          </div>
+        </div>
+
+        <!-- Center Weapon Slots (1-6) -->
+        <div class="weapon-slots" id="weapon-slots"></div>
+
+        <!-- Right Ammo & Controls -->
+        <div class="hud-right">
+          <div class="ammo-card">
+            <div class="ammo-name" id="weapon-name">Assault Rifle</div>
+            <div class="ammo-nums">
+              <span class="ammo-mag" id="ammo-mag">30</span>
+              <span class="ammo-sep">/</span>
+              <span class="ammo-res" id="ammo-res">90</span>
+            </div>
+            <div class="reload-track hidden" id="reload-track">
+              <div class="reload-fill" id="reload-fill"></div>
+            </div>
+            <div class="dash-hint hidden" id="dash-hint">RMB: DASH</div>
+            <div class="dash-hint hidden" id="scope-hint">RMB: SCOPE</div>
+          </div>
+          <div class="controls-bar">
+            <span><kbd>1-6</kbd> Qurol</span>
+            <span><kbd>R</kbd> Reload</span>
+            <span><kbd>C</kbd> Slide</span>
+            <span><kbd>ESC</kbd> Pauza</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Start / Pause / Match End Overlay -->
+    <div id="overlay" class="overlay">
+      <div class="panel">
+        <div class="logo-tag" id="overlay-tag">1V1 DUEL • FIRST TO 5</div>
+        <h1 class="title" id="overlay-title">RIVALS<span>3D</span></h1>
+        <p class="subtitle" id="overlay-subtitle">
+          6 ta qurol bilan aqlli AI botga qarshi 1v1 duel. 5 ta raund yutgan g'olib!
+        </p>
+
+        <!-- Match End Stats (hidden until match ends) -->
+        <div class="stats-row hidden" id="stats-row">
+          <div class="stat-box">
+            <div class="stat-val" id="stat-score">0 - 0</div>
+            <div class="stat-lbl">Hisob</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-val" id="stat-headshots">0</div>
+            <div class="stat-lbl">Headshot</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-val" id="stat-accuracy">0%</div>
+            <div class="stat-lbl">Aniqlik</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-val" id="stat-damage">0</div>
+            <div class="stat-lbl">Zarar</div>
+          </div>
+        </div>
+
+        <!-- Game Mode Switch: VS BOT vs ONLINE 1V1 -->
+        <div class="game-mode-tabs" id="game-mode-tabs">
+          <button class="gmt-btn active" data-gm="bot">VS BOT</button>
+          <button class="gmt-btn" data-gm="online">ONLINE 1V1</button>
+        </div>
+
+        <!-- Online 1v1 Lobby Panel -->
+        <div class="online-box hidden" id="online-box">
+          <input id="player-name-input" class="mp-input" type="text" maxlength="14" placeholder="Ismingiz (masalan: Ali)" />
+          <div class="mp-actions">
+            <button id="mp-quick-btn" class="mp-btn primary" type="button">TEZ O'YIN</button>
+            <button id="mp-create-btn" class="mp-btn" type="button">XONA YARATISH</button>
+          </div>
+          <div class="mp-join-row">
+            <input id="room-code-input" class="mp-input code" type="text" maxlength="4" placeholder="KOD" />
+            <button id="mp-join-btn" class="mp-btn" type="button">KIRISH</button>
+          </div>
+          <div class="mp-status" id="mp-status">Serverga ulanish uchun tugmani bosing</div>
+          <div class="mp-room-pill hidden" id="mp-room-pill">
+            <span>XONA KODI: <strong id="mp-room-code">----</strong></span>
+            <button id="mp-copy-btn" class="mp-copy-btn" type="button">NUSXA</button>
+            <button id="mp-leave-btn" class="mp-copy-btn danger" type="button">CHIQISH</button>
+          </div>
+        </div>
+
+        <!-- Difficulty Selector -->
+        <div class="diff-selector" id="diff-selector">
+          <button class="diff-btn" data-diff="easy">OSON</button>
+          <button class="diff-btn active" data-diff="medium">O'RTA</button>
+          <button class="diff-btn" data-diff="hard">QIYIN</button>
+        </div>
+
+        <!-- Loadout Selector -->
+        <div class="loadout-box" id="loadout-box">
+          <div class="loadout-head">
+            <span class="setting-label">QUROL REJIMI</span>
+            <div class="mode-toggle" id="mode-toggle">
+              <button class="mode-btn active" data-mode="all">6 TA (HAMMASI)</button>
+              <button class="mode-btn" data-mode="classic">4 TA (KLASSIK)</button>
+            </div>
+          </div>
+          <div class="primary-row" id="primary-selector">
+            <button class="prim-btn active" data-prim="rifle">ASSAULT RIFLE</button>
+            <button class="prim-btn" data-prim="shotgun">SHOTGUN</button>
+            <button class="prim-btn" data-prim="sniper">SNIPER</button>
+          </div>
+          <div class="loadout-note">+ Pistol • Katana • Grenade har doim mavjud</div>
+        </div>
+
+        <!-- Settings (Sensitivity & Volume) -->
+        <div class="settings-box">
+          <label class="setting-row" for="sens-slider">
+            <span class="setting-label">Sezgirlik (Sensitivity)</span>
+            <input id="sens-slider" class="setting-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
+            <span class="setting-val" id="sens-value">1.00x</span>
+          </label>
+          <label class="setting-row" for="vol-slider">
+            <span class="setting-label">Ovoz balandligi</span>
+            <input id="vol-slider" class="setting-slider" type="range" min="0" max="1" step="0.05" value="0.55" />
+            <span class="setting-val" id="vol-value">55%</span>
+          </label>
+        </div>
+
+        <div class="controls-grid">
+          <div class="ctrl-item"><kbd>LMB</kbd><span>Otish / Zarba</span></div>
+          <div class="ctrl-item"><kbd>RMB</kbd><span>Sniper Scope / Dash</span></div>
+          <div class="ctrl-item"><kbd>1-6 / Scroll</kbd><span>Qurol tanlash</span></div>
+          <div class="ctrl-item"><kbd>R</kbd><span>Qayta o'qlash</span></div>
+          <div class="ctrl-item"><kbd>Shift + C</kbd><span>Slide boost</span></div>
+          <div class="ctrl-item"><kbd>Space</kbd><span>Sakrash</span></div>
+        </div>
+
+        <button id="play-btn" class="play-btn">O'YNASH</button>
+        <button id="restart-btn" class="secondary-btn hidden">YANGI O'YIN</button>
+        <p class="hint">Sichqonchani qulflash uchun tugmani bosing</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

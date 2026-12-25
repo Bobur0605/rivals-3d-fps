@@ -1,0 +1,626 @@
+import * as THREE from 'three';
+import { sampleRampHeight } from './arena';
+import type { ArenaData, MoveState, PlayerHudState, SpawnPoint } from './types';
+
+const PLAYER_RADIUS = 0.55;
+const STAND_HEIGHT = 2.05;
+const CROUCH_HEIGHT = 1.25;
+const STAND_EYE = 1.72;
+const CROUCH_EYE = 1.02;
+const STEP_HEIGHT = 0.58;
+
+const WALK_SPEED = 8.6;
+const SPRINT_SPEED = 13.0;
+const CROUCH_SPEED = 5.4;
+const SLIDE_BOOST_SPEED = 18.8;
+const SLIDE_DURATION = 0.62;
+const SLIDE_COOLDOWN = 0.55;
+
+const GRAVITY = 30.0;
+const JUMP_SPEED = 11.4;
+const COYOTE_TIME = 0.12;
+const JUMP_BUFFER_TIME = 0.12;
+
+const GROUND_ACCEL = 62;
+const GROUND_FRICTION = 11;
+const AIR_ACCEL = 22;
+
+const BASE_FOV = 78;
+const SPRINT_FOV = 86;
+const SLIDE_FOV = 93;
+
+export class PlayerController {
+  public position = new THREE.Vector3();
+  public velocity = new THREE.Vector3();
+  public yaw = 0;
+  public pitch = 0;
+  public sensitivity = 0.0022;
+  public sensScale = 1.0;
+
+  private grounded = false;
+  private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
+
+  private sliding = false;
+  private slideTimer = 0;
+  private slideCooldown = 0;
+  private slideDir = new THREE.Vector3();
+
+  private currentHeight = STAND_HEIGHT;
+  private currentEye = STAND_EYE;
+  private cameraRoll = 0;
+  private bobTimer = 0;
+  private bobOffset = 0;
+  private fovOverride: number | null = null;
+  private speedMult = 1.0;
+  private shakeIntensity = 0;
+  public dead = false;
+  private deathTime = 0;
+  private deathRollDir = 1;
+  private deathStartEye = STAND_EYE;
+  private deathStartPitch = 0;
+  private deathStartRoll = 0;
+  private deathLanded = false;
+  private deathDrift = new THREE.Vector3();
+  public onJumpPad?: () => void;
+  public onDeathLand?: () => void;
+
+  private keys = new Set<string>();
+  private jumpPressedThisFrame = false;
+  private crouchPressedThisFrame = false;
+
+  private readonly forward = new THREE.Vector3();
+  private readonly right = new THREE.Vector3();
+  private readonly wishDir = new THREE.Vector3();
+  private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly arena: ArenaData;
+
+  constructor(camera: THREE.PerspectiveCamera, arena: ArenaData) {
+    this.camera = camera;
+    this.arena = arena;
+    this.respawn(arena.playerSpawn);
+  }
+
+  public attachInput(): () => void {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
+      if (!this.keys.has(e.code)) {
+        if (e.code === 'Space') this.jumpPressedThisFrame = true;
+        if (e.code === 'KeyC' || e.code === 'ControlLeft') this.crouchPressedThisFrame = true;
+      }
+      this.keys.add(e.code);
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      this.keys.delete(e.code);
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (document.pointerLockElement === null || this.dead) return;
+      const step = this.sensitivity * this.sensScale;
+      this.yaw -= e.movementX * step;
+      this.pitch -= e.movementY * step;
+      const maxPitch = Math.PI / 2 - 0.04;
+      if (this.pitch > maxPitch) this.pitch = maxPitch;
+      if (this.pitch < -maxPitch) this.pitch = -maxPitch;
+    };
+
+    const onBlur = () => {
+      this.keys.clear();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    document.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('blur', onBlur);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      document.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('blur', onBlur);
+    };
+  }
+
+  public clearInputs(): void {
+    this.keys.clear();
+    this.jumpPressedThisFrame = false;
+    this.crouchPressedThisFrame = false;
+  }
+
+  public respawn(spawn: SpawnPoint): void {
+    this.position.set(spawn.x, spawn.y + 0.02, spawn.z);
+    this.velocity.set(0, 0, 0);
+    this.yaw = spawn.yaw;
+    this.pitch = 0;
+    this.grounded = false;
+    this.sliding = false;
+    this.slideTimer = 0;
+    this.slideCooldown = 0;
+    this.currentHeight = STAND_HEIGHT;
+    this.currentEye = STAND_EYE;
+    this.cameraRoll = 0;
+    this.shakeIntensity = 0;
+    this.fovOverride = null;
+    this.dead = false;
+    this.deathTime = 0;
+    this.deathLanded = false;
+    this.deathDrift.set(0, 0, 0);
+    this.syncCamera();
+  }
+
+  public startDeathFall(attackerPos?: THREE.Vector3): void {
+    if (this.dead) return;
+    this.dead = true;
+    this.deathTime = 0;
+    this.deathLanded = false;
+    this.deathRollDir = Math.random() < 0.5 ? -1 : 1;
+    this.deathStartEye = this.currentEye;
+    this.deathStartPitch = this.pitch;
+    this.deathStartRoll = this.cameraRoll;
+    this.sliding = false;
+    this.bobOffset = 0;
+    this.fovOverride = 70;
+    this.clearInputs();
+
+    // Small knockback drift away from attacker
+    if (attackerPos) {
+      this.deathDrift
+        .set(this.position.x - attackerPos.x, 0, this.position.z - attackerPos.z)
+        .normalize()
+        .multiplyScalar(2.6);
+    } else {
+      this.deathDrift.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)).multiplyScalar(1.8);
+    }
+    this.velocity.x *= 0.25;
+    this.velocity.z *= 0.25;
+    this.velocity.y = Math.min(this.velocity.y, 1.8);
+  }
+
+  public addRecoil(pitchKick: number, yawKick: number): void {
+    this.pitch = Math.min(Math.PI / 2 - 0.04, this.pitch + pitchKick);
+    this.yaw += yawKick;
+  }
+
+  public applyDash(forwardSpeed: number): void {
+    this.forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    this.velocity.x = this.forward.x * forwardSpeed;
+    this.velocity.z = this.forward.z * forwardSpeed;
+    if (this.grounded) this.velocity.y = Math.max(this.velocity.y, 4.2);
+  }
+
+  public setFovOverride(fov: number | null): void {
+    this.fovOverride = fov;
+  }
+
+  public setSpeedMultiplier(mult: number): void {
+    this.speedMult = mult;
+  }
+
+  public addCameraShake(amount: number): void {
+    this.shakeIntensity = Math.min(1.0, this.shakeIntensity + amount);
+  }
+
+  public getEyeY(): number {
+    return this.position.y + this.currentEye;
+  }
+
+  public update(dt: number, active: boolean): PlayerHudState {
+    if (this.dead) {
+      this.updateDeathFall(dt);
+      return { moveState: 'idle', speed: 0, grounded: this.grounded, sliding: false };
+    }
+    if (!active) {
+      this.syncCamera();
+      return { moveState: 'idle', speed: 0, grounded: this.grounded, sliding: false };
+    }
+
+    // Read directional input
+    const moveForward =
+      (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+      (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const moveRight =
+      (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+      (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+
+    const wantsSprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const holdingCrouch = this.keys.has('KeyC') || this.keys.has('ControlLeft');
+
+    this.forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    this.right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+    this.wishDir
+      .set(0, 0, 0)
+      .addScaledVector(this.forward, moveForward)
+      .addScaledVector(this.right, moveRight);
+    const hasMoveInput = this.wishDir.lengthSq() > 0;
+    if (hasMoveInput) this.wishDir.normalize();
+
+    // Update jump buffer & coyote time
+    if (this.jumpPressedThisFrame) {
+      this.jumpBufferTimer = JUMP_BUFFER_TIME;
+      this.jumpPressedThisFrame = false;
+    } else if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer -= dt;
+    }
+
+    if (this.grounded) {
+      this.coyoteTimer = COYOTE_TIME;
+    } else if (this.coyoteTimer > 0) {
+      this.coyoteTimer -= dt;
+    }
+
+    if (this.slideCooldown > 0) this.slideCooldown -= dt;
+
+    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+
+    // Trigger Rivals-style Slide when pressing crouch while sprinting/moving fast on ground
+    if (
+      this.crouchPressedThisFrame &&
+      this.grounded &&
+      !this.sliding &&
+      this.slideCooldown <= 0 &&
+      (wantsSprint || horizSpeed > WALK_SPEED * 0.9) &&
+      hasMoveInput
+    ) {
+      this.sliding = true;
+      this.slideTimer = SLIDE_DURATION;
+      this.slideCooldown = SLIDE_COOLDOWN;
+      this.slideDir.copy(this.wishDir);
+      this.velocity.x = this.slideDir.x * SLIDE_BOOST_SPEED;
+      this.velocity.z = this.slideDir.z * SLIDE_BOOST_SPEED;
+    }
+    this.crouchPressedThisFrame = false;
+
+    // Horizontal movement
+    if (this.sliding) {
+      this.slideTimer -= dt;
+      // Gentle steering while sliding
+      if (hasMoveInput) {
+        this.slideDir.lerp(this.wishDir, dt * 1.4).normalize();
+      }
+      const decay = 1 - Math.min(1, dt * 1.65);
+      const slideSpd = Math.max(CROUCH_SPEED, Math.hypot(this.velocity.x, this.velocity.z) * decay);
+      this.velocity.x = this.slideDir.x * slideSpd;
+      this.velocity.z = this.slideDir.z * slideSpd;
+
+      if (this.slideTimer <= 0 || (!holdingCrouch && this.slideTimer < SLIDE_DURATION * 0.45)) {
+        if (!this.hasCeilingObstruction(STAND_HEIGHT)) {
+          this.sliding = false;
+        }
+      }
+    } else {
+      const targetSpeed =
+        (holdingCrouch ? CROUCH_SPEED : wantsSprint ? SPRINT_SPEED : WALK_SPEED) * this.speedMult;
+
+      if (this.grounded) {
+        // Apply friction
+        const spd = Math.hypot(this.velocity.x, this.velocity.z);
+        if (spd > 0.001) {
+          const drop = spd * GROUND_FRICTION * dt;
+          const next = Math.max(0, spd - drop) / spd;
+          this.velocity.x *= next;
+          this.velocity.z *= next;
+        }
+        // Accelerate toward wish direction
+        if (hasMoveInput) {
+          const targetVx = this.wishDir.x * targetSpeed;
+          const targetVz = this.wishDir.z * targetSpeed;
+          const blend = 1 - Math.exp(-GROUND_ACCEL * dt * 0.25);
+          this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, targetVx, blend);
+          this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, targetVz, blend);
+        }
+      } else if (hasMoveInput) {
+        // Air control (keeps slide-jump momentum!)
+        const currentDot = this.velocity.x * this.wishDir.x + this.velocity.z * this.wishDir.z;
+        const maxAirSpeed = Math.max(targetSpeed, horizSpeed);
+        if (currentDot < maxAirSpeed) {
+          const add = Math.min(maxAirSpeed - currentDot, AIR_ACCEL * dt);
+          this.velocity.x += this.wishDir.x * add;
+          this.velocity.z += this.wishDir.z * add;
+        }
+      }
+    }
+
+    // Jump (with coyote time + buffer + slide-jump boost)
+    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+      this.velocity.y = JUMP_SPEED;
+      if (this.sliding) {
+        // Small horizontal boost when jumping out of a slide!
+        this.velocity.x *= 1.06;
+        this.velocity.z *= 1.06;
+        this.sliding = false;
+      }
+      this.grounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+    }
+
+    // Gravity
+    this.velocity.y -= GRAVITY * dt;
+
+    // Height & eye height smoothing
+    const isLow = this.sliding || holdingCrouch || this.hasCeilingObstruction(STAND_HEIGHT);
+    const desiredHeight = isLow ? CROUCH_HEIGHT : STAND_HEIGHT;
+    const desiredEye = isLow ? CROUCH_EYE : STAND_EYE;
+    this.currentHeight = THREE.MathUtils.lerp(this.currentHeight, desiredHeight, 1 - Math.exp(-14 * dt));
+    this.currentEye = THREE.MathUtils.lerp(this.currentEye, desiredEye, 1 - Math.exp(-14 * dt));
+
+    // Integrate & resolve collisions (axis-separated for zero snagging)
+    this.moveAndCollide(dt);
+
+    // Jump pad check
+    for (const pad of this.arena.jumpPads) {
+      if (pad.cooldown > 0) continue;
+      const dist = Math.hypot(this.position.x - pad.x, this.position.z - pad.z);
+      if (dist <= pad.radius && Math.abs(this.position.y - pad.y) <= 1.2) {
+        this.velocity.y = pad.boostY;
+        this.grounded = false;
+        this.coyoteTimer = 0;
+        this.sliding = false;
+        pad.cooldown = 0.45;
+        this.onJumpPad?.();
+      }
+    }
+
+    // Determine movement state for HUD
+    const finalSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    let moveState: MoveState = 'idle';
+    if (!this.grounded) {
+      moveState = 'air';
+    } else if (this.sliding) {
+      moveState = 'slide';
+    } else if (isLow) {
+      moveState = 'crouch';
+    } else if (finalSpeed > WALK_SPEED + 1.2) {
+      moveState = 'sprint';
+    } else if (finalSpeed > 0.6) {
+      moveState = 'walk';
+    }
+
+    // Dynamic FOV + subtle camera roll on strafe/slide + head bob + shake
+    const targetFov =
+      this.fovOverride !== null
+        ? this.fovOverride
+        : this.sliding
+          ? SLIDE_FOV
+          : finalSpeed > WALK_SPEED + 1.2
+            ? SPRINT_FOV
+            : BASE_FOV;
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-14 * dt));
+    this.camera.updateProjectionMatrix();
+
+    if (this.shakeIntensity > 0) {
+      this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.8);
+    }
+
+    const targetRoll = this.sliding
+      ? -0.055 * (moveRight === 0 ? 1 : moveRight)
+      : -moveRight * 0.018;
+    this.cameraRoll = THREE.MathUtils.lerp(this.cameraRoll, targetRoll, 1 - Math.exp(-10 * dt));
+
+    if (this.grounded && !this.sliding && finalSpeed > 1.2) {
+      const bobRate = finalSpeed > WALK_SPEED + 1.2 ? 12.5 : 8.5;
+      this.bobTimer += dt * bobRate;
+      this.bobOffset = Math.sin(this.bobTimer) * (finalSpeed > WALK_SPEED + 1.2 ? 0.065 : 0.038);
+    } else {
+      this.bobOffset = THREE.MathUtils.lerp(this.bobOffset, 0, 1 - Math.exp(-10 * dt));
+    }
+
+    this.syncCamera();
+
+    return {
+      moveState,
+      speed: finalSpeed,
+      grounded: this.grounded,
+      sliding: this.sliding,
+    };
+  }
+
+  private moveAndCollide(dt: number): void {
+    const feetY = this.position.y;
+    const headY = feetY + this.currentHeight;
+
+    // X axis
+    this.position.x += this.velocity.x * dt;
+    for (const box of this.arena.colliders) {
+      if (headY <= box.minY + 0.05 || feetY >= box.maxY - STEP_HEIGHT) continue;
+      if (
+        this.position.z + PLAYER_RADIUS > box.minZ &&
+        this.position.z - PLAYER_RADIUS < box.maxZ &&
+        this.position.x + PLAYER_RADIUS > box.minX &&
+        this.position.x - PLAYER_RADIUS < box.maxX
+      ) {
+        if (this.velocity.x > 0) {
+          this.position.x = box.minX - PLAYER_RADIUS;
+        } else if (this.velocity.x < 0) {
+          this.position.x = box.maxX + PLAYER_RADIUS;
+        }
+        this.velocity.x = 0;
+      }
+    }
+
+    // Z axis
+    this.position.z += this.velocity.z * dt;
+    for (const box of this.arena.colliders) {
+      if (headY <= box.minY + 0.05 || feetY >= box.maxY - STEP_HEIGHT) continue;
+      if (
+        this.position.x + PLAYER_RADIUS > box.minX &&
+        this.position.x - PLAYER_RADIUS < box.maxX &&
+        this.position.z + PLAYER_RADIUS > box.minZ &&
+        this.position.z - PLAYER_RADIUS < box.maxZ
+      ) {
+        if (this.velocity.z > 0) {
+          this.position.z = box.minZ - PLAYER_RADIUS;
+        } else if (this.velocity.z < 0) {
+          this.position.z = box.maxZ + PLAYER_RADIUS;
+        }
+        this.velocity.z = 0;
+      }
+    }
+
+    // Vertical movement & ground / ramp resolution
+    const prevY = this.position.y;
+    this.position.y += this.velocity.y * dt;
+
+    const supportY = this.findSupportHeight(prevY + STEP_HEIGHT);
+
+    // Stick smoothly when descending ramps while grounded
+    const snapTolerance = this.grounded ? 0.45 : 0.06;
+    if (this.velocity.y <= 0 && this.position.y <= supportY + snapTolerance && prevY >= supportY - STEP_HEIGHT - 0.1) {
+      this.position.y = supportY;
+      this.velocity.y = 0;
+      this.grounded = true;
+    } else if (this.position.y < supportY && prevY >= supportY - 0.7) {
+      this.position.y = supportY;
+      this.velocity.y = 0;
+      this.grounded = true;
+    } else {
+      this.grounded = false;
+    }
+
+    // Ceiling collision
+    if (this.velocity.y > 0) {
+      const nextHead = this.position.y + this.currentHeight;
+      for (const box of this.arena.colliders) {
+        if (
+          this.position.x + PLAYER_RADIUS > box.minX &&
+          this.position.x - PLAYER_RADIUS < box.maxX &&
+          this.position.z + PLAYER_RADIUS > box.minZ &&
+          this.position.z - PLAYER_RADIUS < box.maxZ
+        ) {
+          if (nextHead > box.minY && prevY + this.currentHeight <= box.minY + 0.35) {
+            this.position.y = box.minY - this.currentHeight;
+            this.velocity.y = 0;
+          }
+        }
+      }
+    }
+
+    // Safety floor clamp
+    if (this.position.y < 0) {
+      this.position.y = 0;
+      this.velocity.y = 0;
+      this.grounded = true;
+    }
+  }
+
+  private findSupportHeight(maxCheckY: number): number {
+    let bestY = 0;
+
+    // Box tops
+    for (const box of this.arena.colliders) {
+      if (box.maxY > maxCheckY) continue;
+      if (
+        this.position.x + PLAYER_RADIUS * 0.85 > box.minX &&
+        this.position.x - PLAYER_RADIUS * 0.85 < box.maxX &&
+        this.position.z + PLAYER_RADIUS * 0.85 > box.minZ &&
+        this.position.z - PLAYER_RADIUS * 0.85 < box.maxZ
+      ) {
+        if (box.maxY > bestY) bestY = box.maxY;
+      }
+    }
+
+    // Ramps (sample center + slight edge footprint so edges never drop off prematurely)
+    const offsets: [number, number][] = [
+      [0, 0],
+      [PLAYER_RADIUS * 0.6, 0],
+      [-PLAYER_RADIUS * 0.6, 0],
+      [0, PLAYER_RADIUS * 0.6],
+      [0, -PLAYER_RADIUS * 0.6],
+    ];
+    for (const ramp of this.arena.ramps) {
+      for (const [ox, oz] of offsets) {
+        const rh = sampleRampHeight(ramp, this.position.x + ox, this.position.z + oz);
+        if (rh !== null && rh <= maxCheckY && rh > bestY) {
+          bestY = rh;
+        }
+      }
+    }
+
+    return bestY;
+  }
+
+  private hasCeilingObstruction(testHeight: number): boolean {
+    const feetY = this.position.y;
+    const headY = feetY + testHeight;
+    for (const box of this.arena.colliders) {
+      if (
+        this.position.x + PLAYER_RADIUS * 0.8 > box.minX &&
+        this.position.x - PLAYER_RADIUS * 0.8 < box.maxX &&
+        this.position.z + PLAYER_RADIUS * 0.8 > box.minZ &&
+        this.position.z - PLAYER_RADIUS * 0.8 < box.maxZ
+      ) {
+        if (box.minY < headY && box.minY > feetY + 0.5) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private updateDeathFall(dt: number): void {
+    this.deathTime += dt;
+
+    // Gentle body collapse drift + gravity if killed in mid-air
+    const driftDecay = Math.exp(-5.2 * dt);
+    this.velocity.x = this.deathDrift.x;
+    this.velocity.z = this.deathDrift.z;
+    this.deathDrift.multiplyScalar(driftDecay);
+    this.velocity.y -= GRAVITY * dt;
+    this.moveAndCollide(dt);
+
+    // Accelerating collapse toward the ground (~0.52s) with a subtle bounce/thud on impact
+    const fallDuration = 0.52;
+    const t = Math.min(1, this.deathTime / fallDuration);
+    const easeIn = t * t * t;
+    const groundEye = 0.28;
+
+    let bounce = 0;
+    if (t >= 1) {
+      if (!this.deathLanded) {
+        this.deathLanded = true;
+        this.shakeIntensity = 0.36;
+        this.onDeathLand?.();
+      }
+      const bt = this.deathTime - fallDuration;
+      bounce = Math.sin(Math.min(Math.PI * 2, bt * 15)) * Math.exp(-bt * 7.5) * 0.14;
+    }
+
+    this.currentEye = THREE.MathUtils.lerp(this.deathStartEye, groundEye, easeIn) + Math.abs(bounce);
+
+    // Roll sideways onto floor with slight overshoot settle
+    const targetRoll = this.deathRollDir * 1.18;
+    const rollOvershoot = t >= 1 ? Math.sin((this.deathTime - fallDuration) * 11) * Math.exp(-(this.deathTime - fallDuration) * 6.5) * 0.12 * this.deathRollDir : 0;
+    this.cameraRoll = THREE.MathUtils.lerp(this.deathStartRoll, targetRoll, Math.min(1, easeIn * 1.08)) + rollOvershoot;
+
+    // Pitch slightly upward so the player sees the sky/opponent from the floor
+    this.pitch = THREE.MathUtils.lerp(this.deathStartPitch, 0.34, Math.min(1, easeIn));
+
+    // Smooth subtle FOV narrow
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, this.fovOverride ?? 70, 1 - Math.exp(-6 * dt));
+    this.camera.updateProjectionMatrix();
+
+    if (this.shakeIntensity > 0) {
+      this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.8);
+    }
+
+    this.syncCamera();
+  }
+
+  private syncCamera(): void {
+    const sx = (Math.random() - 0.5) * 0.22 * this.shakeIntensity;
+    const sy = (Math.random() - 0.5) * 0.22 * this.shakeIntensity;
+    this.camera.position.set(
+      this.position.x + sx,
+      this.position.y + this.currentEye + this.bobOffset + sy,
+      this.position.z
+    );
+    this.euler.set(this.pitch, this.yaw, this.cameraRoll, 'YXZ');
+    this.camera.quaternion.setFromEuler(this.euler);
+  }
+}

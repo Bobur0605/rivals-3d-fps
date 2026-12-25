@@ -1,0 +1,1252 @@
+import * as THREE from 'three';
+import { buildArena } from './arena';
+import { SoundEngine } from './audio';
+import { RivalBot } from './bot';
+import { EffectsManager } from './effects';
+import { NetClient, type ServerMsg } from './net';
+import { PlayerController } from './player';
+import { MiniRadar } from './radar';
+import { RemotePlayer } from './remotePlayer';
+import { createSkyTexture } from './textures';
+import type { ArenaData, MoveState } from './types';
+import { DIFFICULTIES, WEAPON_ORDER, WEAPONS, type Difficulty, type WeaponId } from './weapons/config';
+import { WeaponManager, type DamageEvent } from './weapons/manager';
+
+const STATE_LABELS: Record<MoveState, string> = {
+  idle: 'TURISH',
+  walk: 'YURISH',
+  sprint: 'SPRINT',
+  crouch: "O'TIRISH",
+  slide: 'SLIDE!',
+  air: 'HAVODA',
+};
+
+const TARGET_ROUNDS = 5;
+
+type MatchPhase = 'menu' | 'countdown' | 'playing' | 'round_end' | 'match_end';
+
+export interface GameHudRefs {
+  hud: HTMLElement;
+  worldUi: HTMLElement;
+  overlay: HTMLElement;
+  overlayTag: HTMLElement;
+  overlayTitle: HTMLElement;
+  overlaySubtitle: HTMLElement;
+  statsRow: HTMLElement;
+  statScore: HTMLElement;
+  statHeadshots: HTMLElement;
+  statAccuracy: HTMLElement;
+  statDamage: HTMLElement;
+  diffSelector: HTMLElement;
+  gameModeTabs: HTMLElement;
+  onlineBox: HTMLElement;
+  playerNameInput: HTMLInputElement;
+  roomCodeInput: HTMLInputElement;
+  mpQuickBtn: HTMLButtonElement;
+  mpCreateBtn: HTMLButtonElement;
+  mpJoinBtn: HTMLButtonElement;
+  mpCopyBtn: HTMLButtonElement;
+  mpLeaveBtn: HTMLButtonElement;
+  mpStatus: HTMLElement;
+  mpRoomPill: HTMLElement;
+  mpRoomCode: HTMLElement;
+  pingCounter: HTMLElement;
+  modeToggle: HTMLElement;
+  primarySelector: HTMLElement;
+  radarCanvas: HTMLCanvasElement;
+  killFeed: HTMLElement;
+  damageDir: HTMLElement;
+  playBtn: HTMLButtonElement;
+  restartBtn: HTMLButtonElement;
+  fpsCounter: HTMLElement;
+  diffLabel: HTMLElement;
+  playerScore: HTMLElement;
+  botScore: HTMLElement;
+  roundLabel: HTMLElement;
+  centerBanner: HTMLElement;
+  bannerMain: HTMLElement;
+  bannerSub: HTMLElement;
+  moveState: HTMLElement;
+  speedMeter: HTMLElement;
+  hpValue: HTMLElement;
+  hpFill: HTMLElement;
+  crosshair: HTMLElement;
+  hitmarker: HTMLElement;
+  scopeOverlay: HTMLElement;
+  damageVignette: HTMLElement;
+  botLabel: HTMLElement;
+  botHpFill: HTMLElement;
+  damageLayer: HTMLElement;
+  weaponSlots: HTMLElement;
+  weaponName: HTMLElement;
+  ammoMag: HTMLElement;
+  ammoRes: HTMLElement;
+  reloadTrack: HTMLElement;
+  reloadFill: HTMLElement;
+  dashHint: HTMLElement;
+  scopeHint: HTMLElement;
+  sensSlider: HTMLInputElement;
+  sensValue: HTMLElement;
+  volSlider: HTMLInputElement;
+  volValue: HTMLElement;
+}
+
+const BASE_SENSITIVITY = 0.0022;
+const SETTINGS_KEY = 'rivals3d_settings';
+type LoadoutMode = 'all' | 'classic';
+type PrimaryId = 'rifle' | 'shotgun' | 'sniper';
+
+export class RivalsGame {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly arena: ArenaData;
+  private readonly audio: SoundEngine;
+  private readonly effects: EffectsManager;
+  private readonly player: PlayerController;
+  private readonly bot: RivalBot;
+  private readonly remotePlayer: RemotePlayer;
+  private readonly net: NetClient;
+  private readonly weapons: WeaponManager;
+  private readonly radar: MiniRadar;
+  private readonly refs: GameHudRefs;
+
+  private readonly slotEls = {} as Record<WeaponId, { root: HTMLElement; ammo: HTMLElement; key: HTMLElement }>;
+
+  private gameMode: 'bot' | 'online' = 'bot';
+  private onlineMatchActive = false;
+  private netSendTimer = 0;
+  private opponentName = 'RAQIB';
+  private localName = 'SIZ';
+  private loadoutMode: LoadoutMode = 'all';
+  private primaryWeapon: PrimaryId = 'rifle';
+  private botAlertTimer = 0;
+  private damageDirTimer = 0;
+  private damageDirAngleDeg = 0;
+  private lastKillWeapon = 'RIFLE';
+  private lastKillHeadshot = false;
+
+  private rafId = 0;
+  private lastTime = 0;
+  private elapsed = 0;
+  private isLocked = false;
+  private phase: MatchPhase = 'menu';
+
+  private playerHp = 100;
+  private readonly playerMaxHp = 100;
+  private playerScore = 0;
+  private botScore = 0;
+  private roundNumber = 1;
+  private phaseTimer = 0;
+  private lastCountdownInt = -1;
+  private damageFlashTimer = 0;
+  private hitmarkerTimer = 0;
+
+  // Match stats
+  private totalHeadshots = 0;
+  private totalDamage = 0;
+
+  private fpsFrames = 0;
+  private fpsTimer = 0;
+
+  private readonly detachPlayerInput: () => void;
+  private readonly detachWeaponInput: () => void;
+  private readonly projVec = new THREE.Vector3();
+
+  constructor(canvas: HTMLCanvasElement, refs: GameHudRefs) {
+    this.refs = refs;
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.Fog(0xbde3ff, 75, 195);
+
+    this.camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.05, 320);
+    // Important: camera MUST be in the scene so weapon view-models attached to it render!
+    this.scene.add(this.camera);
+
+    // Sky dome
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(210, 32, 20),
+      new THREE.MeshBasicMaterial({ map: createSkyTexture(), side: THREE.BackSide, fog: false })
+    );
+    this.scene.add(sky);
+
+    // Bright daylight lighting
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 0.98);
+    this.scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
+    sunLight.position.set(36, 58, 28);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = 160;
+    sunLight.shadow.camera.left = -48;
+    sunLight.shadow.camera.right = 48;
+    sunLight.shadow.camera.top = 48;
+    sunLight.shadow.camera.bottom = -48;
+    sunLight.shadow.bias = -0.0005;
+    this.scene.add(sunLight);
+
+    this.audio = new SoundEngine();
+    this.effects = new EffectsManager(this.scene);
+
+    // Arena
+    this.arena = buildArena();
+    this.scene.add(this.arena.group);
+
+    this.radar = new MiniRadar(refs.radarCanvas, this.arena);
+
+    // Player & Bot
+    this.player = new PlayerController(this.camera, this.arena);
+    this.player.onJumpPad = () => this.audio.playJumpPad();
+    this.player.onDeathLand = () => this.audio.playBodyThud();
+
+    this.bot = new RivalBot(this.arena);
+    this.scene.add(this.bot.group);
+
+    this.remotePlayer = new RemotePlayer();
+    this.remotePlayer.group.visible = false;
+    this.scene.add(this.remotePlayer.group);
+
+    this.net = new NetClient();
+    this.net.onMessage = (msg) => this.handleServerMessage(msg);
+    this.net.onStatusChange = (connected, info) => {
+      if (!connected && this.gameMode === 'online') {
+        this.onlineMatchActive = false;
+        this.refs.mpRoomPill.classList.add('hidden');
+        this.refs.pingCounter.classList.add('hidden');
+        if (info) this.refs.mpStatus.textContent = info;
+      }
+    };
+
+    // Weapons
+    this.weapons = new WeaponManager(
+      this.scene,
+      this.camera,
+      this.arena,
+      this.effects,
+      this.audio,
+      this.player,
+      this.bot
+    );
+    this.weapons.onDamageBot = (evt) => this.handleBotDamaged(evt);
+    this.weapons.onSelfDamage = (dmg) => {
+      if (this.gameMode === 'online' && this.onlineMatchActive) {
+        this.net.send({ type: 'self_damage', damage: dmg });
+      } else {
+        this.damagePlayer(dmg);
+      }
+    };
+    this.weapons.onExplosionShake = (s) => this.player.addCameraShake(s);
+    this.weapons.onLocalShot = (from, to, color, thickness, life, weapon) => {
+      if (this.gameMode === 'online' && this.onlineMatchActive) {
+        this.net.send({
+          type: 'shot',
+          from: [from.x, from.y, from.z],
+          to: [to.x, to.y, to.z],
+          color,
+          thickness,
+          life,
+          weapon,
+        });
+      }
+    };
+    this.weapons.onLocalGrenadeThrow = (pos, vel) => {
+      if (this.gameMode === 'online' && this.onlineMatchActive) {
+        this.net.send({
+          type: 'grenade_throw',
+          pos: [pos.x, pos.y, pos.z],
+          vel: [vel.x, vel.y, vel.z],
+        });
+      }
+    };
+
+    this.detachPlayerInput = this.player.attachInput();
+    this.detachWeaponInput = this.weapons.attachInput();
+
+    this.buildWeaponSlotsHud();
+    this.loadSettings();
+    this.applyLoadout();
+    this.bindEvents();
+    this.updateScoreboard();
+
+    this.lastTime = performance.now();
+    this.loop(this.lastTime);
+  }
+
+  private buildWeaponSlotsHud(): void {
+    this.refs.weaponSlots.innerHTML = '';
+    for (const id of WEAPON_ORDER) {
+      const def = WEAPONS[id];
+      const root = document.createElement('div');
+      root.className = 'w-slot';
+
+      const keyEl = document.createElement('div');
+      keyEl.className = 'w-slot-key';
+      keyEl.textContent = String(def.slot);
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'w-slot-name';
+      nameEl.textContent = def.shortName;
+
+      const ammoEl = document.createElement('div');
+      ammoEl.className = 'w-slot-ammo';
+      ammoEl.textContent = def.kind === 'melee' ? '∞' : String(def.magSize);
+
+      root.append(keyEl, nameEl, ammoEl);
+      this.refs.weaponSlots.appendChild(root);
+      this.slotEls[id] = { root, ammo: ammoEl, key: keyEl };
+    }
+  }
+
+  private applyLoadout(): void {
+    let list: WeaponId[];
+    if (this.loadoutMode === 'classic') {
+      list = [this.primaryWeapon, 'pistol', 'katana', 'grenade'];
+    } else {
+      // Put chosen primary first so player spawns holding it
+      const rest = WEAPON_ORDER.filter((id) => id !== this.primaryWeapon);
+      list = [this.primaryWeapon, ...rest];
+    }
+    this.weapons.setLoadout(list);
+
+    // Sync HUD slot visibility, order & key labels
+    for (const id of WEAPON_ORDER) {
+      const idx = list.indexOf(id);
+      const slot = this.slotEls[id];
+      if (idx === -1) {
+        slot.root.classList.add('hidden');
+      } else {
+        slot.root.classList.remove('hidden');
+        slot.key.textContent = String(idx + 1);
+        slot.root.style.order = String(idx);
+      }
+    }
+
+    // Sync UI active states
+    this.refs.modeToggle.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mode === this.loadoutMode);
+    });
+    this.refs.primarySelector.querySelectorAll<HTMLButtonElement>('.prim-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.prim === this.primaryWeapon);
+    });
+  }
+
+  private loadSettings(): void {
+    let sens = 1.0;
+    let vol = 0.55;
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          sens?: number;
+          vol?: number;
+          mode?: LoadoutMode;
+          primary?: PrimaryId;
+        };
+        if (typeof parsed.sens === 'number' && Number.isFinite(parsed.sens)) {
+          sens = Math.min(3.0, Math.max(0.2, parsed.sens));
+        }
+        if (typeof parsed.vol === 'number' && Number.isFinite(parsed.vol)) {
+          vol = Math.min(1.0, Math.max(0.0, parsed.vol));
+        }
+        if (parsed.mode === 'all' || parsed.mode === 'classic') {
+          this.loadoutMode = parsed.mode;
+        }
+        if (parsed.primary === 'rifle' || parsed.primary === 'shotgun' || parsed.primary === 'sniper') {
+          this.primaryWeapon = parsed.primary;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    this.applySensitivity(sens);
+    this.applyVolume(vol);
+  }
+
+  private saveSettings(): void {
+    try {
+      localStorage.setItem(
+        SETTINGS_KEY,
+        JSON.stringify({
+          sens: Number(this.refs.sensSlider.value),
+          vol: Number(this.refs.volSlider.value),
+          mode: this.loadoutMode,
+          primary: this.primaryWeapon,
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private applySensitivity(mult: number): void {
+    this.player.sensitivity = BASE_SENSITIVITY * mult;
+    this.refs.sensSlider.value = mult.toFixed(2);
+    this.refs.sensValue.textContent = `${mult.toFixed(2)}x`;
+  }
+
+  private applyVolume(vol: number): void {
+    this.audio.volume = vol;
+    this.refs.volSlider.value = vol.toFixed(2);
+    this.refs.volValue.textContent = `${Math.round(vol * 100)}%`;
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.onResize);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    this.refs.playBtn.addEventListener('click', this.onPlayClick);
+    this.refs.restartBtn.addEventListener('click', this.onRestartClick);
+
+    this.refs.sensSlider.addEventListener('input', () => {
+      this.applySensitivity(Number(this.refs.sensSlider.value));
+      this.saveSettings();
+    });
+    this.refs.volSlider.addEventListener('input', () => {
+      this.applyVolume(Number(this.refs.volSlider.value));
+      this.saveSettings();
+    });
+
+    this.refs.modeToggle.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.loadoutMode = (btn.dataset.mode === 'classic' ? 'classic' : 'all');
+        this.applyLoadout();
+        this.saveSettings();
+      });
+    });
+    this.refs.primarySelector.querySelectorAll<HTMLButtonElement>('.prim-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = btn.dataset.prim;
+        if (p === 'rifle' || p === 'shotgun' || p === 'sniper') {
+          this.primaryWeapon = p;
+          this.applyLoadout();
+          this.saveSettings();
+        }
+      });
+    });
+
+    const diffBtns = this.refs.diffSelector.querySelectorAll<HTMLButtonElement>('.diff-btn');
+    diffBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        diffBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const diff = (btn.dataset.diff ?? 'medium') as Difficulty;
+        this.bot.difficulty = diff;
+        this.refs.diffLabel.textContent = DIFFICULTIES[diff].label;
+      });
+    });
+
+    // Mode tabs: VS BOT vs ONLINE 1V1
+    const gmtBtns = this.refs.gameModeTabs.querySelectorAll<HTMLButtonElement>('.gmt-btn');
+    gmtBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.gm === 'online' ? 'online' : 'bot';
+        this.switchGameMode(mode);
+      });
+    });
+
+    // Multiplayer Lobby buttons
+    this.refs.mpQuickBtn.addEventListener('click', () => void this.joinOnlineAction('quick_match'));
+    this.refs.mpCreateBtn.addEventListener('click', () => void this.joinOnlineAction('create_room'));
+    this.refs.mpJoinBtn.addEventListener('click', () => void this.joinOnlineAction('join_room'));
+    this.refs.mpCopyBtn.addEventListener('click', () => {
+      const code = this.net.roomCode;
+      if (!code) return;
+      void navigator.clipboard?.writeText(code);
+      this.refs.mpCopyBtn.textContent = 'OLINDI!';
+      setTimeout(() => {
+        this.refs.mpCopyBtn.textContent = 'NUSXA';
+      }, 1200);
+    });
+    this.refs.mpLeaveBtn.addEventListener('click', () => {
+      this.net.send({ type: 'leave_room' });
+      this.net.roomCode = null;
+      this.onlineMatchActive = false;
+      this.refs.mpRoomPill.classList.add('hidden');
+      this.refs.pingCounter.classList.add('hidden');
+      this.refs.mpStatus.textContent = 'Xonadan chiqdingiz';
+      this.refs.playBtn.classList.add('hidden');
+    });
+  }
+
+  private switchGameMode(mode: 'bot' | 'online'): void {
+    this.gameMode = mode;
+    this.refs.gameModeTabs.querySelectorAll<HTMLButtonElement>('.gmt-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.gm === mode);
+    });
+
+    if (mode === 'online') {
+      this.refs.onlineBox.classList.remove('hidden');
+      this.refs.diffSelector.classList.add('hidden');
+      this.refs.diffLabel.textContent = 'ONLINE';
+      this.bot.group.visible = false;
+      this.remotePlayer.group.visible = true;
+      this.weapons.setTarget(this.remotePlayer);
+      if (!this.onlineMatchActive) {
+        this.refs.playBtn.classList.add('hidden');
+        this.refs.restartBtn.classList.add('hidden');
+      }
+    } else {
+      this.net.disconnect();
+      this.onlineMatchActive = false;
+      this.refs.onlineBox.classList.add('hidden');
+      this.refs.pingCounter.classList.add('hidden');
+      this.refs.mpRoomPill.classList.add('hidden');
+      this.refs.diffSelector.classList.remove('hidden');
+      this.refs.diffLabel.textContent = DIFFICULTIES[this.bot.difficulty].label;
+      this.bot.group.visible = true;
+      this.remotePlayer.group.visible = false;
+      this.weapons.setTarget(this.bot);
+      this.refs.playBtn.classList.remove('hidden');
+      this.refs.playBtn.textContent = "O'YNASH";
+      this.phase = 'menu';
+    }
+  }
+
+  private async joinOnlineAction(action: 'quick_match' | 'create_room' | 'join_room'): Promise<void> {
+    this.audio.unlock();
+    const rawName = this.refs.playerNameInput.value.trim();
+    this.localName = rawName || 'SIZ';
+
+    if (action === 'join_room') {
+      const code = this.refs.roomCodeInput.value.trim().toUpperCase();
+      if (code.length < 4) {
+        this.refs.mpStatus.textContent = '4 belgili xona kodini kiriting!';
+        return;
+      }
+    }
+
+    this.refs.mpStatus.textContent = 'Serverga ulanilmoqda...';
+    try {
+      await this.net.connect();
+    } catch {
+      this.refs.mpStatus.textContent = 'Server topilmadi! Terminalda "pnpm.cmd run server" ni ishga tushiring.';
+      return;
+    }
+
+    if (action === 'join_room') {
+      this.net.send({
+        type: 'join_room',
+        code: this.refs.roomCodeInput.value.trim().toUpperCase(),
+        name: this.localName,
+      });
+    } else {
+      this.net.send({ type: action, name: this.localName });
+    }
+  }
+
+  private handleServerMessage(msg: ServerMsg): void {
+    if (msg.type === 'error') {
+      this.refs.mpStatus.textContent = msg.message;
+      return;
+    }
+
+    if (msg.type === 'room_joined') {
+      this.refs.mpRoomPill.classList.remove('hidden');
+      this.refs.mpRoomCode.textContent = msg.code;
+      this.refs.mpStatus.textContent = `Raqib kutilmoqda... Kodni do'stingizga yuboring: ${msg.code}`;
+      this.refs.pingCounter.classList.remove('hidden');
+      return;
+    }
+
+    if (msg.type === 'match_ready') {
+      this.onlineMatchActive = true;
+      this.opponentName = msg.names[1 - this.net.slot] || 'RAQIB';
+      this.remotePlayer.displayName = this.opponentName;
+      this.refs.mpStatus.textContent = `Raqib topildi: ${this.opponentName}! O'yin boshlanmoqda...`;
+      this.refs.playBtn.classList.remove('hidden');
+      this.refs.playBtn.textContent = "O'YINGA KIRISH";
+      this.playerScore = 0;
+      this.botScore = 0;
+      this.roundNumber = 1;
+      this.totalHeadshots = 0;
+      this.totalDamage = 0;
+      this.weapons.resetMatchStats();
+      this.refs.killFeed.innerHTML = '';
+      this.updateScoreboard();
+      // Request pointer lock seamlessly when user clicks (browsers require gesture),
+      // while the round countdown starts immediately in sync.
+      this.refs.overlaySubtitle.textContent = `Raqib ulandi (${this.opponentName})! O'ynash uchun pastdagi tugmani bosing.`;
+      return;
+    }
+
+    if (msg.type === 'round_start') {
+      this.roundNumber = msg.round;
+      this.playerScore = msg.scores[this.net.slot];
+      this.botScore = msg.scores[1 - this.net.slot];
+      const mySpawn = this.net.slot === 0 ? this.arena.playerSpawn : this.arena.botSpawn;
+      const oppSpawn = this.net.slot === 0 ? this.arena.botSpawn : this.arena.playerSpawn;
+      this.playerHp = this.playerMaxHp;
+      this.player.respawn(mySpawn);
+      this.remotePlayer.reset(oppSpawn);
+      this.weapons.resetForRound();
+      this.weapons.setViewVisible(true);
+      this.effects.clear();
+      this.refs.damageLayer.innerHTML = '';
+      this.phase = 'countdown';
+      this.phaseTimer = msg.countdownMs / 1000;
+      this.lastCountdownInt = -1;
+      this.updateHpHud();
+      this.updateScoreboard();
+      this.showBanner('3', `RAUND ${this.roundNumber}`, '');
+      return;
+    }
+
+    if (msg.type === 'fight') {
+      this.phase = 'playing';
+      this.audio.playCountdown(true);
+      this.showBanner('FIGHT!', '', 'win');
+      setTimeout(() => {
+        if (this.phase === 'playing') this.hideBanner();
+      }, 550);
+      return;
+    }
+
+    if (msg.type === 'opp_state') {
+      this.remotePlayer.applyNetworkState(
+        msg.x,
+        msg.y,
+        msg.z,
+        msg.yaw,
+        msg.crouch,
+        msg.grounded,
+        msg.weapon
+      );
+      return;
+    }
+
+    if (msg.type === 'opp_shot') {
+      this.botAlertTimer = 0.55;
+      this.audio.playBotShot();
+      this.effects.spawnTracer(
+        new THREE.Vector3(msg.from[0], msg.from[1], msg.from[2]),
+        new THREE.Vector3(msg.to[0], msg.to[1], msg.to[2]),
+        msg.color,
+        msg.thickness,
+        msg.life
+      );
+      return;
+    }
+
+    if (msg.type === 'opp_grenade') {
+      this.weapons.spawnRemoteGrenade(msg.pos, msg.vel);
+      return;
+    }
+
+    if (msg.type === 'opp_hp') {
+      this.remotePlayer.hp = msg.hp;
+      return;
+    }
+
+    if (msg.type === 'you_hit') {
+      this.playerHp = msg.hp;
+      this.damageFlashTimer = msg.headshot ? 0.42 : 0.3;
+      this.player.addCameraShake(msg.headshot ? 0.42 : 0.24);
+      this.audio.playPlayerHurt();
+      this.updateHpHud();
+      if (msg.fromPos) {
+        this.showDamageDirection(new THREE.Vector3(msg.fromPos[0], msg.fromPos[1], msg.fromPos[2]));
+      }
+      return;
+    }
+
+    if (msg.type === 'round_end') {
+      const playerWon = msg.winnerSlot === this.net.slot;
+      this.playerScore = msg.scores[this.net.slot];
+      this.botScore = msg.scores[1 - this.net.slot];
+      this.lastKillWeapon = msg.weapon;
+      this.lastKillHeadshot = msg.headshot;
+      this.pushKillFeed(playerWon, msg.weapon, msg.headshot);
+      this.audio.playRoundEnd(playerWon);
+      this.updateScoreboard();
+      this.weapons.clearInput();
+
+      if (playerWon) {
+        this.remotePlayer.markDead();
+      } else {
+        this.weapons.setViewVisible(false);
+        this.player.startDeathFall(this.remotePlayer.position);
+        this.refs.crosshair.classList.add('hidden');
+        this.refs.scopeOverlay.classList.add('hidden');
+      }
+
+      if (msg.matchOver) {
+        this.phase = 'match_end';
+        this.phaseTimer = 2.4;
+        this.showBanner(
+          playerWon ? "G'ALABA!" : "MAG'LUBIYAT",
+          `${this.playerScore} - ${this.botScore}`,
+          playerWon ? 'win' : 'lose'
+        );
+      } else {
+        this.phase = 'round_end';
+        this.phaseTimer = 2.8;
+        this.showBanner(
+          playerWon ? 'RAUND SIZNIKI!' : `${this.opponentName} YUTDI`,
+          `${this.playerScore} - ${this.botScore}`,
+          playerWon ? 'win' : 'lose'
+        );
+      }
+      return;
+    }
+
+    if (msg.type === 'opp_rematch_ready') {
+      this.refs.overlaySubtitle.textContent = `${this.opponentName} qayta o'ynashga tayyor!`;
+      return;
+    }
+
+    if (msg.type === 'opponent_left') {
+      this.onlineMatchActive = false;
+      this.phase = 'menu';
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.refs.mpStatus.textContent = msg.message;
+      this.refs.playBtn.classList.add('hidden');
+    }
+  }
+
+  private readonly onPlayClick = (): void => {
+    this.audio.unlock();
+    if (this.gameMode === 'online') {
+      if (this.phase === 'match_end') {
+        this.net.send({ type: 'rematch' });
+        this.refs.overlaySubtitle.textContent = 'Raqibning tasdiqlashi kutilmoqda...';
+        return;
+      }
+      if (this.onlineMatchActive) {
+        this.renderer.domElement.requestPointerLock();
+      }
+      return;
+    }
+    if (this.phase === 'menu' || this.phase === 'match_end') {
+      this.startNewMatch();
+    }
+    this.renderer.domElement.requestPointerLock();
+  };
+
+  private readonly onRestartClick = (): void => {
+    this.audio.unlock();
+    if (this.gameMode === 'online') {
+      this.net.send({ type: 'rematch' });
+      return;
+    }
+    this.startNewMatch();
+    this.renderer.domElement.requestPointerLock();
+  };
+
+  private startNewMatch(): void {
+    this.playerScore = 0;
+    this.botScore = 0;
+    this.roundNumber = 1;
+    this.totalHeadshots = 0;
+    this.totalDamage = 0;
+    this.weapons.resetMatchStats();
+    this.refs.killFeed.innerHTML = '';
+    this.updateScoreboard();
+    this.startRound();
+  }
+
+  private startRound(): void {
+    this.playerHp = this.playerMaxHp;
+    this.player.respawn(this.arena.playerSpawn);
+    this.bot.reset(this.arena.botSpawn);
+    this.weapons.resetForRound();
+    this.weapons.setViewVisible(true);
+    this.effects.clear();
+    this.refs.damageLayer.innerHTML = '';
+
+    this.phase = 'countdown';
+    this.phaseTimer = 2.6;
+    this.lastCountdownInt = -1;
+    this.updateHpHud();
+    this.updateScoreboard();
+    this.showBanner('3', `RAUND ${this.roundNumber}`, '');
+  }
+
+  private handleBotDamaged(evt: DamageEvent): void {
+    this.totalDamage += evt.amount;
+    if (evt.headshot) this.totalHeadshots += 1;
+
+    // Hitmarker flash
+    this.hitmarkerTimer = 0.16;
+    this.refs.hitmarker.classList.add('show');
+    this.refs.hitmarker.classList.toggle('headshot', evt.headshot);
+
+    // Floating damage number projected onto screen
+    this.spawnDamageNumber(evt.worldPos, evt.amount, evt.headshot);
+
+    if (this.gameMode === 'online' && this.onlineMatchActive) {
+      this.net.send({
+        type: 'hit',
+        damage: evt.amount,
+        headshot: evt.headshot,
+        weapon: evt.weaponName,
+        fromPos: [this.player.position.x, this.player.position.y, this.player.position.z],
+      });
+      return;
+    }
+
+    if (evt.killed && this.phase === 'playing') {
+      this.lastKillWeapon = evt.weaponName;
+      this.lastKillHeadshot = evt.headshot;
+      this.endRound(true);
+    }
+  }
+
+  private showDamageDirection(sourcePos: THREE.Vector3): void {
+    const dx = sourcePos.x - this.player.position.x;
+    const dz = sourcePos.z - this.player.position.z;
+    const cosY = Math.cos(this.player.yaw);
+    const sinY = Math.sin(this.player.yaw);
+    const rx = dx * cosY - dz * sinY;
+    const ry = dx * sinY + dz * cosY;
+    this.damageDirAngleDeg = (Math.atan2(rx, -ry) * 180) / Math.PI;
+    this.damageDirTimer = 0.65;
+    this.refs.damageDir.style.transform = `translate(-50%, -50%) rotate(${this.damageDirAngleDeg.toFixed(1)}deg)`;
+    this.refs.damageDir.style.opacity = '1';
+  }
+
+  private damagePlayer(amount: number, headshot = false, sourcePos?: THREE.Vector3): void {
+    if (this.phase !== 'playing' || amount <= 0) return;
+    this.playerHp = Math.max(0, this.playerHp - amount);
+    this.damageFlashTimer = headshot ? 0.42 : 0.3;
+    this.player.addCameraShake(headshot ? 0.42 : 0.24);
+    this.audio.playPlayerHurt();
+    this.updateHpHud();
+
+    if (sourcePos) {
+      this.showDamageDirection(sourcePos);
+    }
+
+    if (this.playerHp <= 0) {
+      this.lastKillWeapon = 'RIFLE';
+      this.lastKillHeadshot = headshot;
+      this.endRound(false);
+    }
+  }
+
+  private pushKillFeed(playerWon: boolean, weaponName: string, headshot: boolean): void {
+    const item = document.createElement('div');
+    item.className = playerWon ? 'kf-item' : 'kf-item bot-kill';
+    const hsTag = headshot ? '<span class="kf-hs">★</span>' : '';
+    if (playerWon) {
+      item.innerHTML = `<span class="kf-you">SIZ</span><span class="kf-weapon">${weaponName}</span>${hsTag}<span class="kf-bot">BOT</span>`;
+    } else {
+      item.innerHTML = `<span class="kf-bot">BOT</span><span class="kf-weapon">${weaponName}</span>${hsTag}<span class="kf-you">SIZ</span>`;
+    }
+    this.refs.killFeed.prepend(item);
+    while (this.refs.killFeed.children.length > 4) {
+      this.refs.killFeed.lastChild?.remove();
+    }
+    setTimeout(() => item.remove(), 4200);
+  }
+
+  private endRound(playerWon: boolean): void {
+    if (playerWon) this.playerScore += 1;
+    else this.botScore += 1;
+
+    this.pushKillFeed(playerWon, this.lastKillWeapon, this.lastKillHeadshot);
+    this.audio.playRoundEnd(playerWon);
+    this.updateScoreboard();
+    this.weapons.clearInput();
+
+    if (!playerWon) {
+      this.weapons.setViewVisible(false);
+      this.player.startDeathFall(this.bot.position);
+      this.refs.crosshair.classList.add('hidden');
+      this.refs.scopeOverlay.classList.add('hidden');
+    }
+
+    if (this.playerScore >= TARGET_ROUNDS || this.botScore >= TARGET_ROUNDS) {
+      this.phase = 'match_end';
+      this.phaseTimer = playerWon ? 2.2 : 2.8;
+      this.showBanner(
+        playerWon ? "G'ALABA!" : "MAG'LUBIYAT",
+        `${this.playerScore} - ${this.botScore}`,
+        playerWon ? 'win' : 'lose'
+      );
+    } else {
+      this.phase = 'round_end';
+      this.phaseTimer = playerWon ? 2.2 : 2.7;
+      this.showBanner(
+        playerWon ? 'RAUND SIZNIKI!' : 'BOT YUTDI',
+        `${this.playerScore} - ${this.botScore}`,
+        playerWon ? 'win' : 'lose'
+      );
+    }
+  }
+
+  private showBanner(main: string, sub: string, tone: '' | 'win' | 'lose'): void {
+    this.refs.centerBanner.classList.remove('hidden');
+    this.refs.bannerMain.textContent = main;
+    this.refs.bannerMain.className = `banner-main ${tone}`;
+    this.refs.bannerSub.textContent = sub;
+  }
+
+  private hideBanner(): void {
+    this.refs.centerBanner.classList.add('hidden');
+  }
+
+  private spawnDamageNumber(worldPos: THREE.Vector3, amount: number, headshot: boolean): void {
+    this.projVec.copy(worldPos);
+    this.projVec.y += 0.25;
+    this.projVec.project(this.camera);
+    if (this.projVec.z > 1) return;
+
+    const x = (this.projVec.x * 0.5 + 0.5) * window.innerWidth + (Math.random() - 0.5) * 24;
+    const y = (-this.projVec.y * 0.5 + 0.5) * window.innerHeight;
+
+    const el = document.createElement('div');
+    el.className = headshot ? 'dmg-num headshot' : 'dmg-num';
+    el.textContent = headshot ? `-${amount}!` : `-${amount}`;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    this.refs.damageLayer.appendChild(el);
+    setTimeout(() => el.remove(), 680);
+  }
+
+  private updateScoreboard(): void {
+    this.refs.playerScore.textContent = String(this.playerScore);
+    this.refs.botScore.textContent = String(this.botScore);
+    this.refs.roundLabel.textContent = `RAUND ${this.roundNumber}`;
+  }
+
+  private updateHpHud(): void {
+    const pct = Math.max(0, (this.playerHp / this.playerMaxHp) * 100);
+    this.refs.hpValue.textContent = String(this.playerHp);
+    this.refs.hpFill.style.width = `${pct}%`;
+    const low = this.playerHp <= 30;
+    this.refs.hpValue.classList.toggle('low', low);
+    this.refs.hpFill.classList.toggle('low', low);
+  }
+
+  private readonly onResize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private readonly onPointerLockChange = (): void => {
+    this.isLocked = document.pointerLockElement === this.renderer.domElement;
+    if (this.isLocked) {
+      this.refs.overlay.classList.add('hidden');
+      this.refs.hud.classList.remove('hidden');
+      this.refs.worldUi.classList.remove('hidden');
+    } else {
+      this.player.clearInputs();
+      this.weapons.clearInput();
+      this.refs.scopeOverlay.classList.add('hidden');
+      this.refs.hud.classList.add('hidden');
+      this.refs.worldUi.classList.add('hidden');
+      this.refs.overlay.classList.remove('hidden');
+
+      if (this.phase === 'match_end') {
+        this.openMatchEndOverlay();
+      } else if (this.phase !== 'menu') {
+        this.refs.overlayTag.textContent = 'PAUZA';
+        this.refs.overlayTitle.innerHTML = 'RIVALS<span>3D</span>';
+        this.refs.overlaySubtitle.textContent =
+          "O'yin to'xtatilgan. Davom etish uchun tugmani bosing yoki yangi o'yin boshlang.";
+        this.refs.statsRow.classList.add('hidden');
+        this.refs.diffSelector.classList.toggle('hidden', this.gameMode === 'online');
+        this.refs.playBtn.textContent = 'DAVOM ETISH';
+        this.refs.restartBtn.classList.toggle('hidden', this.gameMode === 'online');
+      }
+    }
+  };
+
+  private openMatchEndOverlay(): void {
+    const won = this.playerScore >= TARGET_ROUNDS;
+    this.refs.overlayTag.textContent = won ? "MATCH G'OLIBI" : 'MATCH TUGADI';
+    this.refs.overlayTitle.innerHTML = won ? "G'ALABA<span>!</span>" : "YUTQAZ<span>DINGIZ</span>";
+    this.refs.overlaySubtitle.textContent = won
+      ? 'Ajoyib o‘yin! Qayta o‘ynash yoki qiyinchilikni oshirish mumkin.'
+      : "Yana urinib ko'ring — headshot va slide'dan foydalaning!";
+    this.refs.statsRow.classList.remove('hidden');
+    this.refs.statScore.textContent = `${this.playerScore} - ${this.botScore}`;
+    this.refs.statHeadshots.textContent = String(this.totalHeadshots);
+    const acc =
+      this.weapons.shotsFired > 0
+        ? Math.round((this.weapons.shotsHit / this.weapons.shotsFired) * 100)
+        : 0;
+    this.refs.statAccuracy.textContent = `${acc}%`;
+    this.refs.statDamage.textContent = String(this.totalDamage);
+    this.refs.playBtn.textContent = "QAYTA O'YNASH";
+    this.refs.restartBtn.classList.add('hidden');
+  }
+
+  private readonly loop = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+
+    const rawDt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    const dt = Math.min(rawDt, 0.05);
+    this.elapsed += dt;
+
+    this.arena.update(dt, this.elapsed);
+    this.effects.update(dt);
+
+    // Hitmarker, directional arrow & damage vignette decay
+    if (this.hitmarkerTimer > 0) {
+      this.hitmarkerTimer -= dt;
+      if (this.hitmarkerTimer <= 0) this.refs.hitmarker.classList.remove('show');
+    }
+    if (this.botAlertTimer > 0) {
+      this.botAlertTimer = Math.max(0, this.botAlertTimer - dt);
+    }
+    if (this.damageDirTimer > 0) {
+      this.damageDirTimer = Math.max(0, this.damageDirTimer - dt);
+      this.refs.damageDir.style.opacity = String(Math.min(1, this.damageDirTimer / 0.35));
+    } else {
+      this.refs.damageDir.style.opacity = '0';
+    }
+    if (this.player.dead && this.phase !== 'menu') {
+      this.refs.damageVignette.style.opacity = '0.72';
+    } else if (this.damageFlashTimer > 0) {
+      this.damageFlashTimer -= dt;
+      this.refs.damageVignette.style.opacity = String(Math.min(1, this.damageFlashTimer / 0.3));
+    } else {
+      this.refs.damageVignette.style.opacity = '0';
+    }
+
+    if (this.phase === 'menu') {
+      // Gentle cinematic preview orbit
+      const angle = this.elapsed * 0.14;
+      this.camera.position.set(
+        Math.sin(angle) * 32,
+        16 + Math.sin(angle * 2) * 1.5,
+        Math.cos(angle) * 36
+      );
+      this.camera.lookAt(0, 3.2, 0);
+      this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);
+    } else if (this.isLocked) {
+      const isOnline = this.gameMode === 'online' && this.onlineMatchActive;
+
+      // Phase timers (server drives round_start/fight/round_end in online mode!)
+      if (this.phase === 'countdown') {
+        this.phaseTimer -= dt;
+        const count = Math.ceil(this.phaseTimer);
+        if (count > 0 && count !== this.lastCountdownInt) {
+          this.lastCountdownInt = count;
+          this.audio.playCountdown(false);
+          this.showBanner(String(count), `RAUND ${this.roundNumber}`, '');
+        }
+        if (!isOnline && this.phaseTimer <= 0) {
+          this.phase = 'playing';
+          this.audio.playCountdown(true);
+          this.showBanner('FIGHT!', '', 'win');
+          setTimeout(() => {
+            if (this.phase === 'playing') this.hideBanner();
+          }, 550);
+        }
+      } else if (this.phase === 'round_end' && !isOnline) {
+        this.phaseTimer -= dt;
+        if (this.phaseTimer <= 0) {
+          this.roundNumber += 1;
+          this.startRound();
+        }
+      } else if (this.phase === 'match_end') {
+        this.phaseTimer -= dt;
+        if (this.phaseTimer <= 0) {
+          document.exitPointerLock();
+        }
+      }
+
+      const combatActive = this.phase === 'playing';
+      const playerCanMove =
+        this.phase === 'playing' || (this.phase === 'round_end' && !this.player.dead);
+
+      const hudState = this.player.update(dt, playerCanMove);
+      const weaponHud = this.weapons.update(dt, combatActive, hudState.speed);
+
+      if (isOnline) {
+        this.remotePlayer.update(dt);
+        this.netSendTimer += dt;
+        if (this.netSendTimer >= 0.05) {
+          this.netSendTimer = 0;
+          this.net.send({
+            type: 'state',
+            x: Number(this.player.position.x.toFixed(3)),
+            y: Number(this.player.position.y.toFixed(3)),
+            z: Number(this.player.position.z.toFixed(3)),
+            yaw: Number(this.player.yaw.toFixed(4)),
+            pitch: Number(this.player.pitch.toFixed(3)),
+            weapon: this.weapons.activeId,
+            crouch: hudState.moveState === 'crouch' || hudState.moveState === 'slide',
+            grounded: hudState.grounded,
+          });
+        }
+        this.refs.pingCounter.textContent = `${this.net.pingMs} ms`;
+      } else {
+        const botShot = this.bot.update(
+          dt,
+          this.player.position,
+          this.player.getEyeY(),
+          this.player.velocity,
+          combatActive
+        );
+        if (botShot) {
+          this.botAlertTimer = 0.55;
+          this.audio.playBotShot();
+          this.effects.spawnTracer(
+            botShot.from,
+            botShot.to,
+            botShot.headshot ? 0xfde047 : 0xf87171,
+            botShot.headshot ? 0.044 : 0.032,
+            0.11
+          );
+          if (botShot.hitPlayer) {
+            this.damagePlayer(botShot.damage, botShot.headshot, this.bot.position);
+          }
+        }
+      }
+
+      const activeOpponentPos = isOnline ? this.remotePlayer.position : this.bot.position;
+      const activeOpponentAlive = isOnline ? this.remotePlayer.alive : this.bot.alive;
+
+      this.radar.render(
+        {
+          playerPos: this.player.position,
+          playerYaw: this.player.yaw,
+          botPos: activeOpponentPos,
+          botAlive: activeOpponentAlive,
+          botAlertTimer: this.botAlertTimer,
+          grenades: this.weapons.getGrenadePositions(),
+        },
+        this.elapsed
+      );
+
+      this.updateHud(hudState.moveState, hudState.speed, weaponHud);
+      this.updateBotLabel();
+    } else {
+      // Paused: keep remote synced if online, freeze bot if offline
+      if (this.gameMode === 'online' && this.onlineMatchActive) {
+        this.remotePlayer.update(dt);
+      } else {
+        this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);
+      }
+    }
+
+    // FPS counter
+    this.fpsFrames += 1;
+    this.fpsTimer += rawDt;
+    if (this.fpsTimer >= 0.4) {
+      const fps = Math.round(this.fpsFrames / this.fpsTimer);
+      this.refs.fpsCounter.textContent = `${fps} FPS`;
+      this.fpsFrames = 0;
+      this.fpsTimer = 0;
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private updateBotLabel(): void {
+    const isOnline = this.gameMode === 'online' && this.onlineMatchActive;
+    const alive = isOnline ? this.remotePlayer.alive : this.bot.alive;
+    const pos = isOnline ? this.remotePlayer.position : this.bot.position;
+    const hp = isOnline ? this.remotePlayer.hp : this.bot.hp;
+    const maxHp = isOnline ? this.remotePlayer.maxHp : this.bot.maxHp;
+
+    if (!alive) {
+      this.refs.botLabel.classList.add('hidden');
+      return;
+    }
+    this.projVec.copy(pos);
+    this.projVec.y += 2.68;
+    this.projVec.project(this.camera);
+
+    if (this.projVec.z > 1 || this.projVec.z < -1) {
+      this.refs.botLabel.classList.add('hidden');
+      return;
+    }
+
+    const x = (this.projVec.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-this.projVec.y * 0.5 + 0.5) * window.innerHeight;
+    if (x < -40 || x > window.innerWidth + 40 || y < -40 || y > window.innerHeight + 40) {
+      this.refs.botLabel.classList.add('hidden');
+      return;
+    }
+
+    const nameEl = this.refs.botLabel.querySelector('.bot-name');
+    if (nameEl) nameEl.textContent = isOnline ? this.opponentName : 'RIVAL BOT';
+    this.refs.botLabel.classList.remove('hidden');
+    this.refs.botLabel.style.left = `${x}px`;
+    this.refs.botLabel.style.top = `${y}px`;
+    this.refs.botHpFill.style.width = `${Math.max(0, (hp / maxHp) * 100)}%`;
+  }
+
+  private updateHud(
+    state: MoveState,
+    speed: number,
+    weaponHud: ReturnType<WeaponManager['update']>
+  ): void {
+    const el = this.refs.moveState;
+    el.textContent = STATE_LABELS[state];
+    el.classList.toggle('sliding', state === 'slide');
+    el.classList.toggle('air', state === 'air');
+
+    this.refs.speedMeter.textContent = `${speed.toFixed(1)} m/s`;
+
+    // Crosshair & Sniper scope
+    this.refs.scopeOverlay.classList.toggle('hidden', !weaponHud.scoped || this.player.dead);
+    this.refs.crosshair.classList.toggle('hidden', weaponHud.scoped || this.player.dead);
+    const gap = 5 + Math.min(10, speed * 0.45);
+    this.refs.crosshair.style.setProperty('--gap', `${gap.toFixed(1)}px`);
+
+    // Weapon ammo card
+    const def = weaponHud.activeDef;
+    this.refs.weaponName.textContent = def.name;
+    if (def.kind === 'melee') {
+      this.refs.ammoMag.textContent = '∞';
+      this.refs.ammoRes.textContent = '';
+    } else if (def.kind === 'grenade') {
+      this.refs.ammoMag.textContent = String(weaponHud.mag);
+      this.refs.ammoRes.textContent = 'TA';
+    } else {
+      this.refs.ammoMag.textContent = String(weaponHud.mag);
+      this.refs.ammoRes.textContent = String(weaponHud.reserve);
+    }
+
+    this.refs.reloadTrack.classList.toggle('hidden', !weaponHud.reloading);
+    if (weaponHud.reloading) {
+      this.refs.reloadFill.style.width = `${Math.round(weaponHud.reloadProgress * 100)}%`;
+    }
+
+    this.refs.dashHint.classList.toggle('hidden', def.id !== 'katana');
+    if (def.id === 'katana') {
+      this.refs.dashHint.textContent =
+        weaponHud.dashCooldownRatio <= 0 ? 'RMB: DASH TAYYOR' : 'DASH TIKLANMOQDA...';
+    }
+    this.refs.scopeHint.classList.toggle('hidden', def.id !== 'sniper');
+
+    // Update weapon slot strip
+    for (const id of WEAPON_ORDER) {
+      const slot = this.slotEls[id];
+      slot.root.classList.toggle('active', id === weaponHud.activeId);
+      const wDef = WEAPONS[id];
+      const wAmmo = weaponHud.ammoById[id];
+      slot.ammo.textContent = wDef.kind === 'melee' ? '∞' : String(wAmmo.mag);
+    }
+  }
+
+  public dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.onResize);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    this.refs.playBtn.removeEventListener('click', this.onPlayClick);
+    this.refs.restartBtn.removeEventListener('click', this.onRestartClick);
+    this.detachPlayerInput();
+    this.detachWeaponInput();
+    this.net.disconnect();
+    this.renderer.dispose();
+  }
+}

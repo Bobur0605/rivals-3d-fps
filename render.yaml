@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: rivals-3d-fps
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true

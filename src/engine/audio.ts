@@ -1,0 +1,190 @@
+/**
+ * Procedural Web Audio API sound effects (zero external assets required).
+ */
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  public volume = 0.55;
+
+  public unlock(): void {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+      this.createNoiseBuffer();
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
+  private createNoiseBuffer(): void {
+    if (!this.ctx) return;
+    const len = this.ctx.sampleRate * 1.2;
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+  }
+
+  private getReadyCtx(): AudioContext | null {
+    if (!this.ctx || this.ctx.state !== 'running') return null;
+    return this.ctx;
+  }
+
+  private playNoise(
+    duration: number,
+    filterType: BiquadFilterType,
+    freqStart: number,
+    freqEnd: number,
+    gainPeak: number
+  ): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(freqStart, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(gainPeak * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+  }
+
+  private playTone(
+    type: OscillatorType,
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    gainPeak: number
+  ): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), now + duration);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(gainPeak * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  public playRifle(): void {
+    this.playNoise(0.095, 'bandpass', 1800, 420, 0.32);
+    this.playTone('sawtooth', 190, 52, 0.075, 0.18);
+  }
+
+  public playShotgun(): void {
+    this.playNoise(0.24, 'lowpass', 2400, 220, 0.52);
+    this.playTone('triangle', 140, 36, 0.18, 0.36);
+  }
+
+  public playSniper(): void {
+    this.playNoise(0.32, 'bandpass', 2600, 260, 0.58);
+    this.playTone('sawtooth', 260, 42, 0.24, 0.3);
+    this.playTone('sine', 1200, 300, 0.18, 0.08);
+  }
+
+  public playPistol(): void {
+    this.playNoise(0.08, 'highpass', 900, 450, 0.26);
+    this.playTone('triangle', 260, 72, 0.065, 0.2);
+  }
+
+  public playKatanaSwing(): void {
+    this.playNoise(0.16, 'bandpass', 2600, 520, 0.28);
+  }
+
+  public playKatanaDash(): void {
+    this.playNoise(0.22, 'bandpass', 600, 3200, 0.32);
+    this.playTone('sine', 420, 180, 0.18, 0.14);
+  }
+
+  public playGrenadeThrow(): void {
+    this.playNoise(0.12, 'bandpass', 1100, 450, 0.16);
+    this.playTone('sine', 240, 480, 0.09, 0.08);
+  }
+
+  public playGrenadeBounce(): void {
+    this.playTone('triangle', 740, 320, 0.055, 0.1);
+  }
+
+  public playExplosion(): void {
+    this.playNoise(0.75, 'lowpass', 1100, 80, 0.85);
+    this.playTone('sawtooth', 95, 24, 0.55, 0.48);
+  }
+
+  public playHitmarker(headshot: boolean): void {
+    if (headshot) {
+      this.playTone('sine', 1480, 1880, 0.09, 0.26);
+      this.playTone('triangle', 2200, 1650, 0.12, 0.16);
+    } else {
+      this.playTone('triangle', 980, 620, 0.055, 0.18);
+    }
+  }
+
+  public playPlayerHurt(): void {
+    this.playTone('sawtooth', 160, 75, 0.12, 0.2);
+    this.playNoise(0.1, 'lowpass', 600, 180, 0.18);
+  }
+
+  public playBodyThud(): void {
+    this.playNoise(0.18, 'lowpass', 320, 70, 0.42);
+    this.playTone('sine', 105, 38, 0.18, 0.38);
+  }
+
+  public playReload(): void {
+    this.playTone('square', 420, 620, 0.05, 0.08);
+    setTimeout(() => this.playTone('square', 680, 480, 0.06, 0.08), 110);
+  }
+
+  public playSwitch(): void {
+    this.playTone('triangle', 520, 740, 0.045, 0.09);
+  }
+
+  public playJumpPad(): void {
+    this.playTone('sine', 220, 780, 0.24, 0.22);
+    this.playNoise(0.18, 'bandpass', 500, 2000, 0.12);
+  }
+
+  public playBotShot(): void {
+    this.playNoise(0.085, 'bandpass', 1200, 380, 0.18);
+    this.playTone('square', 170, 65, 0.06, 0.09);
+  }
+
+  public playCountdown(go: boolean): void {
+    if (go) {
+      this.playTone('triangle', 880, 1175, 0.24, 0.25);
+    } else {
+      this.playTone('sine', 520, 520, 0.12, 0.18);
+    }
+  }
+
+  public playRoundEnd(win: boolean): void {
+    if (win) {
+      this.playTone('triangle', 523, 523, 0.14, 0.22);
+      setTimeout(() => this.playTone('triangle', 659, 659, 0.14, 0.22), 110);
+      setTimeout(() => this.playTone('triangle', 784, 1046, 0.28, 0.24), 220);
+    } else {
+      this.playTone('sawtooth', 360, 280, 0.18, 0.16);
+      setTimeout(() => this.playTone('sawtooth', 260, 160, 0.34, 0.18), 150);
+    }
+  }
+}
