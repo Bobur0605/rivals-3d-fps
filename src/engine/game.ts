@@ -894,8 +894,7 @@ export class RivalsGame {
       const envMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
       envScene.add(new THREE.Mesh(envGeo, envMat));
       const nextEnv = this.pmrem.fromScene(envScene, 0.02);
-      this.lobbyStage.dispose();
-    this.envRT?.dispose();
+      this.envRT?.dispose();
       this.envRT = nextEnv;
       this.scene.environment = nextEnv.texture;
       envGeo.dispose();
@@ -1153,11 +1152,11 @@ export class RivalsGame {
       this.refs.perfDiag.classList.toggle('hidden', !this.diagOpen);
     });
 
-    this.refs.overlay.addEventListener('pointerdown', (e) => {
-      if (this.phase !== 'menu') return;
-      const target = e.target as HTMLElement;
+    window.addEventListener('pointerdown', (e) => {
+      if (this.phase !== 'menu' || this.isLocked) return;
+      const target = e.target as HTMLElement | null;
       if (
-        target.closest(
+        target?.closest(
           'button, input, label, select, .mp-card, .mp-room-pill, .menu-nav, .game-mode-tabs, .field-group, .summary-bar, .settings-box, .loadout-box, .controls-grid, .panel.drawer-open'
         )
       ) {
