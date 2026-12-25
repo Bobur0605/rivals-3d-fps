@@ -111,7 +111,12 @@ export class PlayerController {
 
     const onMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement === null || this.dead) return;
-      this.applyLookDelta(e.movementX, e.movementY);
+      const dx = e.movementX;
+      const dy = e.movementY;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      // Ignore bogus Chromium Windows pointer-lock cursor-wrap spikes on rapid swipes
+      if (Math.abs(dx) > 400 || Math.abs(dy) > 400) return;
+      this.applyLookDelta(dx, dy);
     };
 
     const onBlur = () => {
@@ -144,8 +149,11 @@ export class PlayerController {
 
   public applyLookDelta(dx: number, dy: number): void {
     if (this.dead) return;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
     const step = this.sensitivity * this.sensScale;
     this.yaw -= dx * step;
+    while (this.yaw > Math.PI) this.yaw -= Math.PI * 2;
+    while (this.yaw < -Math.PI) this.yaw += Math.PI * 2;
     this.pitch -= dy * step;
     const maxPitch = Math.PI / 2 - 0.04;
     if (this.pitch > maxPitch) this.pitch = maxPitch;

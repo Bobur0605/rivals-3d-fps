@@ -1507,15 +1507,32 @@ export class RivalsGame {
       this.touch.clearHudElementStyles();
       this.refs.pauseBtn.classList.add('hidden');
       try {
-        this.renderer.domElement.requestPointerLock();
+        const el = this.renderer.domElement as HTMLCanvasElement & {
+          requestPointerLock: (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+        };
+        const pl = el.requestPointerLock({ unadjustedMovement: true });
+        if (pl && typeof (pl as Promise<void>).catch === 'function') {
+          (pl as Promise<void>).catch(() => {
+            try {
+              el.requestPointerLock();
+            } catch {
+              // Ignore
+            }
+          });
+        }
       } catch {
-        // Fallback smoothly to touch mode if Pointer Lock is unsupported
-        this.isTouchHardware = true;
-        this.isLocked = true;
-        this.refs.overlay.classList.add('hidden');
-        this.refs.hud.classList.remove('hidden');
-        this.refs.worldUi.classList.remove('hidden');
-        this.activateTouchUi();
+        // Fallback to standard pointer lock if options object isn't supported
+        try {
+          this.renderer.domElement.requestPointerLock();
+        } catch {
+          // Fallback smoothly to touch mode if Pointer Lock is unsupported
+          this.isTouchHardware = true;
+          this.isLocked = true;
+          this.refs.overlay.classList.add('hidden');
+          this.refs.hud.classList.remove('hidden');
+          this.refs.worldUi.classList.remove('hidden');
+          this.activateTouchUi();
+        }
       }
     }
   }

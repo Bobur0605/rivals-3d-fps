@@ -55,10 +55,11 @@ export interface TouchCallbacks {
 
 export function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
-  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-  const anyCoarse = window.matchMedia?.('(any-pointer: coarse)').matches ?? false;
+  // Use primary pointer so Windows touchscreen laptops stay in desktop Pointer Lock mode
+  const primaryCoarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
   const uaMobile = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(navigator.userAgent);
-  return coarse || anyCoarse || uaMobile || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  const isIPadOs = /Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+  return primaryCoarse || uaMobile || isIPadOs;
 }
 
 function clamp(v: number, min: number, max: number): number {
