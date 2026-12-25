@@ -11,9 +11,16 @@ function wrapDeltaDeg(curr: number, prev: number): number {
   return d;
 }
 
+function softDeadzone(v: number, dz: number): number {
+  const av = Math.abs(v);
+  if (av <= dz) return 0;
+  return Math.sign(v) * (av - dz);
+}
+
 /**
  * Clean landscape-aware DeviceOrientation gyroscope aim helper.
- * Supports Android Chrome directly and iOS 13+ permission prompts.
+ * Accumulates sensor deltas and drains them smoothly per render frame
+ * so 50-60Hz sensors look silky smooth on 90-144Hz smartphone displays.
  */
 export class GyroController {
   public mode: GyroMode = 'off';
@@ -24,6 +31,8 @@ export class GyroController {
   private lastAlpha = 0;
   private lastBeta = 0;
   private lastGamma = 0;
+  private pendingX = 0;
+  private pendingY = 0;
   private listener: ((e: DeviceOrientationEvent) => void) | null = null;
   private readonly onLook: (dx: number, dy: number) => void;
   private readonly shouldApply: () => boolean;
@@ -55,10 +64,14 @@ export class GyroController {
     if (this.active || !this.isSupported()) return;
     this.active = true;
     this.hasBaseline = false;
+    this.pendingX = 0;
+    this.pendingY = 0;
 
     this.listener = (e: DeviceOrientationEvent) => {
       if (this.mode === 'off') {
         this.hasBaseline = false;
+        this.pendingX = 0;
+        this.pendingY = 0;
         return;
       }
       if (e.alpha === null || e.beta === null || e.gamma === null) return;
@@ -78,7 +91,11 @@ export class GyroController {
       this.lastBeta = e.beta;
       this.lastGamma = e.gamma;
 
-      if (!this.shouldApply()) return;
+      if (!this.shouldApply()) {
+        this.pendingX = 0;
+        this.pendingY = 0;
+        return;
+      }
       // Ignore gimbal wrap / sensor wake spikes
       if (Math.abs(dAlpha) > 35 || Math.abs(dBeta) > 35 || Math.abs(dGamma) > 35) return;
 
@@ -94,11 +111,11 @@ export class GyroController {
       let yawDeg = -dAlpha;
       let pitchDeg = dBeta;
       if (normAngle === 90) {
-        // Landscape-left (top of phone on left) — inverted vertical converted
+        // Landscape-left (top of phone on left)
         yawDeg = -dAlpha;
         pitchDeg = dGamma;
       } else if (normAngle === 270) {
-        // Landscape-right (top of phone on right) — inverted vertical converted
+        // Landscape-right (top of phone on right)
         yawDeg = -dAlpha;
         pitchDeg = -dGamma;
       } else if (normAngle === 180) {
@@ -106,24 +123,50 @@ export class GyroController {
         pitchDeg = -dBeta;
       }
 
-      // Subtle micro-jitter deadzone
-      const deadzone = 0.08;
-      if (Math.abs(yawDeg) < deadzone) yawDeg = 0;
-      if (Math.abs(pitchDeg) < deadzone) pitchDeg = 0;
+      // Soft micro-jitter deadzone avoids stair-stepping during slow aim tracking
+      const dz = 0.02;
+      yawDeg = softDeadzone(yawDeg, dz);
+      pitchDeg = softDeadzone(pitchDeg, dz);
       if (yawDeg === 0 && pitchDeg === 0) return;
 
-      // Convert degrees to virtual mouse-delta units scaled by gyro sensitivity
+      // Accumulate virtual mouse-delta units scaled by gyro sensitivity for rAF smoothing
       const scale = 6.2 * this.sensitivity;
-      this.onLook(yawDeg * scale, pitchDeg * scale);
+      this.pendingX += yawDeg * scale;
+      this.pendingY += pitchDeg * scale;
     };
 
-    window.addEventListener('deviceorientation', this.listener);
+    window.addEventListener('deviceorientation', this.listener, { passive: true });
+  }
+
+  /**
+   * Call once per animation frame before player.update() to emit smooth,
+   * frame-rate-independent gyro camera rotation with zero total angle drift.
+   */
+  public update(dt: number): void {
+    if (!this.active || this.mode === 'off' || !this.shouldApply()) {
+      this.pendingX = 0;
+      this.pendingY = 0;
+      return;
+    }
+    if (Math.abs(this.pendingX) < 1e-4 && Math.abs(this.pendingY) < 1e-4) {
+      this.pendingX = 0;
+      this.pendingY = 0;
+      return;
+    }
+    const blend = 1 - Math.exp(-Math.min(dt, 0.05) * 28);
+    const stepX = this.pendingX * blend;
+    const stepY = this.pendingY * blend;
+    this.pendingX -= stepX;
+    this.pendingY -= stepY;
+    this.onLook(stepX, stepY);
   }
 
   public stop(): void {
     if (!this.active) return;
     this.active = false;
     this.hasBaseline = false;
+    this.pendingX = 0;
+    this.pendingY = 0;
     if (this.listener) {
       window.removeEventListener('deviceorientation', this.listener);
       this.listener = null;

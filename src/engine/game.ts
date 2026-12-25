@@ -1725,6 +1725,7 @@ export class RivalsGame {
         this.player.setTouchMove(this.touch.moveX, this.touch.moveY, this.touch.sprint);
       }
 
+      this.gyro.update(dt);
       const hudState = this.player.update(dt, playerCanMove);
       const weaponHud = this.weapons.update(dt, combatActive, hudState.speed);
 

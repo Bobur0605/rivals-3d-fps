@@ -65,6 +65,7 @@ export class PlayerController {
   public onDeathLand?: () => void;
 
   private keys = new Set<string>();
+  private inputActive = false;
   private jumpPressedThisFrame = false;
   private crouchPressedThisFrame = false;
 
@@ -97,7 +98,7 @@ export class PlayerController {
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
-      if (!this.keys.has(e.code)) {
+      if (!this.keys.has(e.code) && this.inputActive) {
         if (e.code === 'Space') this.jumpPressedThisFrame = true;
         if (e.code === 'KeyC' || e.code === 'ControlLeft') this.crouchPressedThisFrame = true;
       }
@@ -133,6 +134,7 @@ export class PlayerController {
   public clearInputs(): void {
     this.keys.clear();
     this.jumpPressedThisFrame = false;
+    this.jumpBufferTimer = 0;
     this.crouchPressedThisFrame = false;
     this.touchMoveX = 0;
     this.touchMoveY = 0;
@@ -161,11 +163,11 @@ export class PlayerController {
   }
 
   public triggerJump(): void {
-    if (!this.dead) this.jumpPressedThisFrame = true;
+    if (!this.dead && this.inputActive) this.jumpPressedThisFrame = true;
   }
 
   public triggerSlidePress(): void {
-    if (!this.dead) this.crouchPressedThisFrame = true;
+    if (!this.dead && this.inputActive) this.crouchPressedThisFrame = true;
   }
 
   public respawn(spawn: SpawnPoint): void {
@@ -174,6 +176,11 @@ export class PlayerController {
     this.yaw = spawn.yaw;
     this.pitch = 0;
     this.grounded = false;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.jumpPressedThisFrame = false;
+    this.crouchPressedThisFrame = false;
+    this.inputActive = false;
     this.sliding = false;
     this.slideTimer = 0;
     this.slideCooldown = 0;
@@ -255,10 +262,15 @@ export class PlayerController {
 
   public update(dt: number, active: boolean): PlayerHudState {
     if (this.dead) {
+      this.inputActive = false;
       this.updateDeathFall(dt);
       return { moveState: 'idle', speed: 0, grounded: this.grounded, sliding: false };
     }
+    this.inputActive = active;
     if (!active) {
+      this.jumpPressedThisFrame = false;
+      this.jumpBufferTimer = 0;
+      this.crouchPressedThisFrame = false;
       this.syncCamera();
       return { moveState: 'idle', speed: 0, grounded: this.grounded, sliding: false };
     }
