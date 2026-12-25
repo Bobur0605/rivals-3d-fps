@@ -145,6 +145,10 @@ export class RivalsGame {
   private readonly skyMat: THREE.MeshBasicMaterial;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly sunLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
+  private readonly pmrem: THREE.PMREMGenerator;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private readonly ambientMotes: THREE.Points;
   private arena: ArenaData;
   private currentMapId: MapId = 'arena';
   private readonly audio: SoundEngine;
@@ -225,7 +229,9 @@ export class RivalsGame {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.15;
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.pmrem.compileEquirectangularShader();
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(0xbde3ff, 75, 195);
@@ -243,7 +249,7 @@ export class RivalsGame {
     this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 0.98);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.55);
     this.sunLight.position.set(36, 58, 28);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -253,8 +259,34 @@ export class RivalsGame {
     this.sunLight.shadow.camera.right = 64;
     this.sunLight.shadow.camera.top = 64;
     this.sunLight.shadow.camera.bottom = -64;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.04;
     this.scene.add(this.sunLight);
+
+    // Subtle cool/warm rim backlight for crisp 3D depth on shaded faces & weapons
+    this.rimLight = new THREE.DirectionalLight(0x93c5fd, 0.58);
+    this.rimLight.position.set(-34, 28, -32);
+    this.scene.add(this.rimLight);
+
+    // Subtle drifting sunlit atmospheric motes (lightweight 120-point GPU layer)
+    const moteCount = 120;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * 90;
+      motePos[i * 3 + 1] = 1.5 + Math.random() * 18;
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * 90;
+    }
+    const moteGeom = new THREE.BufferGeometry();
+    moteGeom.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.ambientMotes = new THREE.Points(moteGeom, moteMat);
+    this.scene.add(this.ambientMotes);
 
     this.audio = new SoundEngine();
     this.effects = new EffectsManager(this.scene);
@@ -349,9 +381,10 @@ export class RivalsGame {
       onSlidePress: () => this.player.triggerSlidePress(),
       onSlideHold: (held) => this.player.setTouchCrouch(held),
       onReload: () => this.weapons.tryReload(),
-      onEditorSave: (layout, opacity) => {
+      onEditorSave: (layout, opacity, sprintRadius) => {
         this.hudLayout = cloneHudLayout(layout);
         this.buttonOpacity = opacity;
+        this.sprintRadius = sprintRadius;
         this.syncMobileControlsUI();
         this.saveSettings();
         this.closeHudEditorBackToMenu();
@@ -620,9 +653,22 @@ export class RivalsGame {
     const a = arena.atmosphere;
     this.scene.fog = new THREE.Fog(a.fogColor, a.fogNear, a.fogFar);
     const oldMap = this.skyMat.map;
-    this.skyMat.map = createSkyTexture(a.skyTop, a.skyMid, a.skyHorizon, a.skyHaze, a.groundBounce);
+    const skyTex = createSkyTexture(a.skyTop, a.skyMid, a.skyHorizon, a.skyHaze, a.groundBounce);
+    this.skyMat.map = skyTex;
     this.skyMat.needsUpdate = true;
     oldMap?.dispose();
+
+    // Bake lightweight PBR environment reflections from active map sky
+    const envScene = new THREE.Scene();
+    const envGeo = new THREE.SphereGeometry(20, 20, 12);
+    const envMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
+    envScene.add(new THREE.Mesh(envGeo, envMat));
+    const nextEnv = this.pmrem.fromScene(envScene, 0.02);
+    this.envRT?.dispose();
+    this.envRT = nextEnv;
+    this.scene.environment = nextEnv.texture;
+    envGeo.dispose();
+    envMat.dispose();
 
     this.hemiLight.color.setHex(a.hemiSky);
     this.hemiLight.groundColor.setHex(a.hemiGround);
@@ -631,6 +677,10 @@ export class RivalsGame {
     this.sunLight.color.setHex(a.sunColor);
     this.sunLight.intensity = a.sunIntensity;
     this.sunLight.position.set(a.sunPos[0], a.sunPos[1], a.sunPos[2]);
+
+    this.rimLight.color.setHex(a.hemiSky);
+    this.rimLight.position.set(-a.sunPos[0] * 0.85, 24, -a.sunPos[2] * 0.85);
+    (this.ambientMotes.material as THREE.PointsMaterial).color.setHex(a.sunColor);
   }
 
   private syncMapButtons(): void {
@@ -842,6 +892,7 @@ export class RivalsGame {
     });
 
     this.refs.pauseBtn.addEventListener('pointerdown', (e) => {
+      if (this.touch.isEditing()) return;
       e.preventDefault();
       e.stopPropagation();
       this.exitPlaySession();
@@ -1594,6 +1645,8 @@ export class RivalsGame {
 
     this.arena.update(dt, this.elapsed);
     this.effects.update(dt);
+    this.ambientMotes.rotation.y = this.elapsed * 0.015;
+    this.ambientMotes.position.y = Math.sin(this.elapsed * 0.45) * 0.35;
 
     // Hitmarker, directional arrow & damage vignette decay
     if (this.hitmarkerTimer > 0) {
@@ -1860,6 +1913,10 @@ export class RivalsGame {
     this.touch.dispose();
     this.gyro.dispose();
     this.net.disconnect();
+    this.envRT?.dispose();
+    this.pmrem.dispose();
+    this.ambientMotes.geometry.dispose();
+    (this.ambientMotes.material as THREE.Material).dispose();
     this.renderer.dispose();
   }
 }

@@ -32,6 +32,9 @@ export interface TouchRefs {
   editorScaleVal: HTMLElement;
   editorOpacitySlider: HTMLInputElement;
   editorOpacityVal: HTMLElement;
+  editorSprintRow: HTMLElement;
+  editorSprintSlider: HTMLInputElement;
+  editorSprintVal: HTMLElement;
   editorResetBtn: HTMLButtonElement;
   editorCancelBtn: HTMLButtonElement;
   editorSaveBtn: HTMLButtonElement;
@@ -46,7 +49,7 @@ export interface TouchCallbacks {
   onSlidePress: () => void;
   onSlideHold: (held: boolean) => void;
   onReload: () => void;
-  onEditorSave: (layout: MobileHudLayout, opacity: number) => void;
+  onEditorSave: (layout: MobileHudLayout, opacity: number, sprintRadius: number) => void;
   onEditorCancel: () => void;
 }
 
@@ -88,6 +91,7 @@ export class TouchController {
   private savedOpacitySnapshot = 0.85;
   private joySize = 1.0;
   private sprintRadius = 0.72;
+  private savedSprintRadiusSnapshot = 0.72;
   private leftHanded = false;
   private editing = false;
   private selectedId: HudElementId = 'fire';
@@ -145,6 +149,7 @@ export class TouchController {
     this.editing = true;
     this.savedLayoutSnapshot = cloneHudLayout(this.layout);
     this.savedOpacitySnapshot = this.buttonOpacity;
+    this.savedSprintRadiusSnapshot = this.sprintRadius;
     this.resetAll();
     this.refs.layer.classList.remove('hidden');
     this.refs.layer.classList.add('editing');
@@ -153,6 +158,8 @@ export class TouchController {
     this.selectElement('fire');
     this.refs.editorOpacitySlider.value = this.buttonOpacity.toFixed(2);
     this.refs.editorOpacityVal.textContent = `${Math.round(this.buttonOpacity * 100)}%`;
+    this.refs.editorSprintSlider.value = this.sprintRadius.toFixed(2);
+    this.refs.editorSprintVal.textContent = `${Math.round(this.sprintRadius * 100)}%`;
     this.applyLayout();
   }
 
@@ -168,11 +175,11 @@ export class TouchController {
 
     if (save) {
       const saved = cloneHudLayout(this.layout);
-      const opacity = this.buttonOpacity;
-      this.cb.onEditorSave(saved, opacity);
+      this.cb.onEditorSave(saved, this.buttonOpacity, this.sprintRadius);
     } else {
       this.layout = cloneHudLayout(this.savedLayoutSnapshot);
       this.buttonOpacity = this.savedOpacitySnapshot;
+      this.sprintRadius = this.savedSprintRadiusSnapshot;
       this.applyLayout();
       this.cb.onEditorCancel();
     }
@@ -252,6 +259,7 @@ export class TouchController {
     this.refs.editorSelectedLabel.textContent = HUD_ELEMENT_LABELS[id];
     this.refs.editorScaleSlider.value = pos.scale.toFixed(2);
     this.refs.editorScaleVal.textContent = `${Math.round(pos.scale * 100)}%`;
+    this.refs.editorSprintRow.classList.toggle('hidden', id !== 'joy');
   }
 
   public applyLayout(): void {
@@ -331,6 +339,11 @@ export class TouchController {
       const pe = e as PointerEvent;
       pe.preventDefault();
       pe.stopPropagation();
+      try {
+        el.setPointerCapture(pe.pointerId);
+      } catch {
+        // Ignore if unsupported
+      }
       this.selectElement(id);
       this.dragPointerId = pe.pointerId;
       this.dragId = id;
@@ -341,10 +354,51 @@ export class TouchController {
       this.dragOffsetX = curX - pe.clientX;
       this.dragOffsetY = curY - pe.clientY;
     });
+    // Also handle pointermove directly on the captured element for rock-solid dragging on mobile
+    this.on(el, 'pointermove', (e) => {
+      if (!this.editing) return;
+      const pe = e as PointerEvent;
+      if (pe.pointerId !== this.dragPointerId || this.dragId !== id) return;
+      pe.preventDefault();
+      pe.stopPropagation();
+      this.updateDragPosition(pe.clientX, pe.clientY);
+    });
+    // Prevent native touch scroll/cancel from interrupting drag on HP bar / Kill Feed / FPS
+    this.on(
+      el,
+      'touchmove',
+      (e) => {
+        if (this.editing) e.preventDefault();
+      },
+      { passive: false }
+    );
+  }
+
+  private updateDragPosition(clientX: number, clientY: number): void {
+    if (!this.dragId) return;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    const x = clientX + this.dragOffsetX;
+    const y = clientY + this.dragOffsetY;
+    this.layout[this.dragId].xPct = clamp((x / w) * 100, 4, 96);
+    this.layout[this.dragId].yPct = clamp((y / h) * 100, 5, 95);
+    this.applyLayout();
   }
 
   private bind(): void {
-    // Prevent iOS Safari / Android rubber-band scrolling on touch layer
+    // Prevent iOS Safari / Android rubber-band scrolling while playing or editing HUD
+    this.on(
+      window,
+      'touchmove',
+      (e) => {
+        if (this.editing) {
+          const target = e.target as HTMLElement | null;
+          if (target?.tagName === 'INPUT') return;
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
     this.on(
       this.refs.layer,
       'touchmove',
@@ -374,11 +428,21 @@ export class TouchController {
       this.applyLayout();
     });
 
+    this.on(this.refs.editorSprintSlider, 'input', () => {
+      const val = Number(this.refs.editorSprintSlider.value);
+      this.sprintRadius = clamp(val, 0.45, 0.9);
+      this.refs.editorSprintVal.textContent = `${Math.round(this.sprintRadius * 100)}%`;
+      this.applyLayout();
+    });
+
     this.on(this.refs.editorResetBtn, 'click', () => {
       this.layout = getDefaultHudLayout(this.leftHanded);
       this.buttonOpacity = 0.85;
+      this.sprintRadius = 0.72;
       this.refs.editorOpacitySlider.value = '0.85';
       this.refs.editorOpacityVal.textContent = '85%';
+      this.refs.editorSprintSlider.value = '0.72';
+      this.refs.editorSprintVal.textContent = '72%';
       this.selectElement(this.selectedId);
       this.applyLayout();
     });
@@ -415,13 +479,7 @@ export class TouchController {
       // HUD Editor dragging (safe clamped inside viewport)
       if (this.editing) {
         if (pe.pointerId === this.dragPointerId && this.dragId) {
-          const w = Math.max(1, window.innerWidth);
-          const h = Math.max(1, window.innerHeight);
-          const x = pe.clientX + this.dragOffsetX;
-          const y = pe.clientY + this.dragOffsetY;
-          this.layout[this.dragId].xPct = clamp((x / w) * 100, 4, 96);
-          this.layout[this.dragId].yPct = clamp((y / h) * 100, 5, 95);
-          this.applyLayout();
+          this.updateDragPosition(pe.clientX, pe.clientY);
         }
         return;
       }

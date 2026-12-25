@@ -473,11 +473,14 @@ export class PlayerController {
   private moveAndCollide(dt: number): void {
     const feetY = this.position.y;
     const headY = feetY + this.currentHeight;
+    // Allow slightly smoother step clearance when climbing flush from a ramp onto a platform
+    const onRampNow = this.isOverAnyRamp(this.position.x, this.position.z, feetY);
+    const activeStep = onRampNow ? STEP_HEIGHT + 0.28 : STEP_HEIGHT;
 
-    // X axis
+    // X axis (boxes + ramp side/back walls!)
     this.position.x += this.velocity.x * dt;
     for (const box of this.arena.colliders) {
-      if (headY <= box.minY + 0.05 || feetY >= box.maxY - STEP_HEIGHT) continue;
+      if (headY <= box.minY + 0.05 || feetY >= box.maxY - activeStep) continue;
       if (
         this.position.z + PLAYER_RADIUS > box.minZ &&
         this.position.z - PLAYER_RADIUS < box.maxZ &&
@@ -492,11 +495,12 @@ export class PlayerController {
         this.velocity.x = 0;
       }
     }
+    this.resolveRampSideCollision('x', feetY);
 
-    // Z axis
+    // Z axis (boxes + ramp side/back walls!)
     this.position.z += this.velocity.z * dt;
     for (const box of this.arena.colliders) {
-      if (headY <= box.minY + 0.05 || feetY >= box.maxY - STEP_HEIGHT) continue;
+      if (headY <= box.minY + 0.05 || feetY >= box.maxY - activeStep) continue;
       if (
         this.position.x + PLAYER_RADIUS > box.minX &&
         this.position.x - PLAYER_RADIUS < box.maxX &&
@@ -511,20 +515,21 @@ export class PlayerController {
         this.velocity.z = 0;
       }
     }
+    this.resolveRampSideCollision('z', feetY);
 
     // Vertical movement & ground / ramp resolution
     const prevY = this.position.y;
     this.position.y += this.velocity.y * dt;
 
-    const supportY = this.findSupportHeight(prevY + STEP_HEIGHT);
+    const supportY = this.findSupportHeight(prevY + activeStep);
 
-    // Stick smoothly when descending ramps while grounded
-    const snapTolerance = this.grounded ? 0.45 : 0.06;
-    if (this.velocity.y <= 0 && this.position.y <= supportY + snapTolerance && prevY >= supportY - STEP_HEIGHT - 0.1) {
+    // Stick smoothly when descending ramps while grounded (prevents high-speed slide stutter!)
+    const snapTolerance = this.grounded ? 0.68 : 0.08;
+    if (this.velocity.y <= 0 && this.position.y <= supportY + snapTolerance && prevY >= supportY - activeStep - 0.15) {
       this.position.y = supportY;
       this.velocity.y = 0;
       this.grounded = true;
-    } else if (this.position.y < supportY && prevY >= supportY - 0.7) {
+    } else if (this.position.y < supportY && prevY >= supportY - 0.82) {
       this.position.y = supportY;
       this.velocity.y = 0;
       this.grounded = true;
@@ -555,6 +560,48 @@ export class PlayerController {
       this.position.y = 0;
       this.velocity.y = 0;
       this.grounded = true;
+    }
+  }
+
+  private isOverAnyRamp(x: number, z: number, feetY: number): boolean {
+    for (const ramp of this.arena.ramps) {
+      const rh = sampleRampHeight(ramp, x, z);
+      if (rh !== null && Math.abs(feetY - rh) <= 0.95) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Solid horizontal collision against the tall sides/back of ramps so players
+   * can never clip sideways or underneath a ramp wedge.
+   */
+  private resolveRampSideCollision(axis: 'x' | 'z', feetY: number): void {
+    const pad = PLAYER_RADIUS * 0.72;
+    for (const ramp of this.arena.ramps) {
+      const inX = this.position.x + pad > ramp.minX && this.position.x - pad < ramp.maxX;
+      const inZ = this.position.z + pad > ramp.minZ && this.position.z - pad < ramp.maxZ;
+      if (!inX || !inZ) continue;
+
+      // Sample ramp height at player's clamped point inside ramp bounds
+      const cx = Math.max(ramp.minX, Math.min(ramp.maxX, this.position.x));
+      const cz = Math.max(ramp.minZ, Math.min(ramp.maxZ, this.position.z));
+      const rh = sampleRampHeight(ramp, cx, cz);
+      if (rh === null) continue;
+
+      // Allow smooth walk-up when player's feet are already close to or above the slope surface
+      if (feetY >= rh - STEP_HEIGHT) continue;
+
+      if (axis === 'x') {
+        if (this.velocity.x > 0) this.position.x = ramp.minX - pad;
+        else if (this.velocity.x < 0) this.position.x = ramp.maxX + pad;
+        this.velocity.x = 0;
+      } else {
+        if (this.velocity.z > 0) this.position.z = ramp.minZ - pad;
+        else if (this.velocity.z < 0) this.position.z = ramp.maxZ + pad;
+        this.velocity.z = 0;
+      }
     }
   }
 

@@ -534,6 +534,29 @@ export class RivalBot {
     const headY = feetY + BOT_HEIGHT;
     let bumpedWall = false;
 
+    const resolveBotRampSide = (axis: 'x' | 'z') => {
+      const pad = BOT_RADIUS * 0.72;
+      for (const ramp of this.arena.ramps) {
+        const inX = this.position.x + pad > ramp.minX && this.position.x - pad < ramp.maxX;
+        const inZ = this.position.z + pad > ramp.minZ && this.position.z - pad < ramp.maxZ;
+        if (!inX || !inZ) continue;
+        const cx = Math.max(ramp.minX, Math.min(ramp.maxX, this.position.x));
+        const cz = Math.max(ramp.minZ, Math.min(ramp.maxZ, this.position.z));
+        const rh = sampleRampHeight(ramp, cx, cz);
+        if (rh === null || feetY >= rh - BOT_STEP) continue;
+        if (axis === 'x') {
+          if (this.velocity.x > 0) this.position.x = ramp.minX - pad;
+          else if (this.velocity.x < 0) this.position.x = ramp.maxX + pad;
+          this.velocity.x = 0;
+        } else {
+          if (this.velocity.z > 0) this.position.z = ramp.minZ - pad;
+          else if (this.velocity.z < 0) this.position.z = ramp.maxZ + pad;
+          this.velocity.z = 0;
+        }
+        bumpedWall = true;
+      }
+    };
+
     this.position.x += this.velocity.x * dt;
     for (const box of this.arena.colliders) {
       if (headY <= box.minY + 0.05 || feetY >= box.maxY - BOT_STEP) continue;
@@ -549,6 +572,7 @@ export class RivalBot {
         bumpedWall = true;
       }
     }
+    resolveBotRampSide('x');
 
     this.position.z += this.velocity.z * dt;
     for (const box of this.arena.colliders) {
@@ -565,8 +589,10 @@ export class RivalBot {
         bumpedWall = true;
       }
     }
+    resolveBotRampSide('z');
 
-    // Flip strafe/flank or hop if stuck against a wall/crate
+    // Flip strafe/flank or hop if stuck against a wall/crate/ramp side
+
     if (bumpedWall) {
       this.strafeDir *= -1;
       if (Math.random() < 0.45) this.flankDir *= -1;
@@ -581,7 +607,7 @@ export class RivalBot {
     this.position.y += this.velocity.y * dt;
 
     let bestY = 0;
-    const maxCheckY = prevY + BOT_STEP;
+    const maxCheckY = prevY + BOT_STEP + 0.25;
     for (const box of this.arena.colliders) {
       if (box.maxY > maxCheckY) continue;
       if (

@@ -1345,14 +1345,30 @@ body.hud-editing .scoreboard,
 body.hud-editing .hud-top-actions,
 body.hud-editing .kill-feed {
   pointer-events: auto !important;
+  touch-action: none !important;
+  transition: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
   outline: 2px dashed rgba(0, 229, 255, 0.85);
   outline-offset: 4px;
   opacity: 1 !important;
   cursor: grab;
 }
 
+/* Disable interactive buttons inside dragged HUD groups while editing */
+body.hud-editing #pause-btn,
+body.hud-editing .w-slot,
+body.hud-editing .kf-item {
+  pointer-events: none !important;
+}
+
 body.hud-editing .hud {
   pointer-events: none;
+  touch-action: none;
+}
+
+.editor-sprint-row {
+  grid-column: 1 / -1;
 }
 
 body.hud-editing .crosshair,
@@ -1626,7 +1642,7 @@ body.hud-editing .weapon-slots {
   border-color: rgba(255, 82, 82, 0.35);
 }
 
-/* Touch HUD elements placed cleanly via TouchController layout percentages */
+/* Remove skew inside touch-active kill-feed clip issue & ensure clean drag bounding box */
 body.touch-active .hud-top-actions,
 body.touch-active .kill-feed,
 body.touch-active .scoreboard,
@@ -1636,6 +1652,11 @@ body.touch-active .weapon-slots {
   position: fixed;
   z-index: 18;
   margin: 0;
+  touch-action: none;
+}
+
+body.hud-editing .hp-card {
+  clip-path: none;
 }
 
 body.touch-active .controls-bar,

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import {
   createBlockTexture,
+  createBumpTexture,
   createCrateTexture,
   createFloorTexture,
+  createLightBeamTexture,
   createRampTexture,
 } from './textures';
 import type { ArenaData, BoxCollider, JumpPad, RampSurface } from './types';
@@ -31,71 +33,98 @@ export function sampleRampHeight(ramp: RampSurface, x: number, z: number): numbe
 }
 
 export function buildWedgeGeometry(ramp: RampSurface): THREE.BufferGeometry {
-  const { minX, maxX, minZ, maxZ, lowY, highY, axis, direction } = ramp;
+  const { minX, maxX, minZ, maxZ, lowY, axis, direction } = ramp;
 
   // Height at each corner (x, z)
   const h = (x: number, z: number): number => sampleRampHeight(ramp, x, z) ?? lowY;
 
-  const p00b = [minX, lowY, minZ];
-  const p10b = [maxX, lowY, minZ];
-  const p11b = [maxX, lowY, maxZ];
-  const p01b = [minX, lowY, maxZ];
+  // Bottom corners (all at lowY) and top corners (exact sloped surface heights)
+  const p00b = [minX, lowY, minZ]; // NW bottom
+  const p10b = [maxX, lowY, minZ]; // NE bottom
+  const p11b = [maxX, lowY, maxZ]; // SE bottom
+  const p01b = [minX, lowY, maxZ]; // SW bottom
 
-  const p00t = [minX, h(minX, minZ), minZ];
-  const p10t = [maxX, h(maxX, minZ), minZ];
-  const p11t = [maxX, h(maxX, maxZ), maxZ];
-  const p01t = [minX, h(minX, maxZ), maxZ];
+  const p00t = [minX, h(minX, minZ), minZ]; // NW top
+  const p10t = [maxX, h(maxX, minZ), minZ]; // NE top
+  const p11t = [maxX, h(maxX, maxZ), maxZ]; // SE top
+  const p01t = [minX, h(minX, maxZ), maxZ]; // SW top
 
   const positions: number[] = [];
   const uvs: number[] = [];
 
-  const pushTri = (a: number[], b: number[], c: number[], ua = [0, 0], ub = [1, 0], uc = [1, 1]) => {
-    positions.push(...a, ...b, ...c);
-    uvs.push(...ua, ...ub, ...uc);
+  // Push triangle guaranteed outward-facing via expected normal direction
+  const pushTriOutward = (
+    a: number[],
+    b: number[],
+    c: number[],
+    expNx: number,
+    expNy: number,
+    expNz: number,
+    ua = [0, 0],
+    ub = [1, 0],
+    uc = [1, 1]
+  ) => {
+    const ux = b[0] - a[0];
+    const uy = b[1] - a[1];
+    const uz = b[2] - a[2];
+    const vx = c[0] - a[0];
+    const vy = c[1] - a[1];
+    const vz = c[2] - a[2];
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    if (nx * expNx + ny * expNy + nz * expNz >= 0) {
+      positions.push(...a, ...b, ...c);
+      uvs.push(...ua, ...ub, ...uc);
+    } else {
+      positions.push(...a, ...c, ...b);
+      uvs.push(...ua, ...uc, ...ub);
+    }
   };
 
-  // Top sloped surface (wound CCW looking down so normal points +Y)
-  pushTri(p00t, p01t, p11t, [0, 0], [0, 1], [1, 1]);
-  pushTri(p00t, p11t, p10t, [0, 0], [1, 1], [1, 0]);
+  // Top sloped walking surface (normal always points generally +Y)
+  if (axis === 'z') {
+    const uLow = direction === -1 ? 1 : 0;
+    const uHigh = direction === -1 ? 0 : 1;
+    pushTriOutward(p00t, p01t, p11t, 0, 1, 0, [0, uHigh], [0, uLow], [1, uLow]);
+    pushTriOutward(p00t, p11t, p10t, 0, 1, 0, [0, uHigh], [1, uLow], [1, uHigh]);
+  } else {
+    const uLow = direction === -1 ? 1 : 0;
+    const uHigh = direction === -1 ? 0 : 1;
+    pushTriOutward(p00t, p01t, p11t, 0, 1, 0, [uHigh, 0], [uHigh, 1], [uLow, 1]);
+    pushTriOutward(p00t, p11t, p10t, 0, 1, 0, [uHigh, 0], [uLow, 1], [uLow, 0]);
+  }
 
+  // Side triangles & vertical back wall — ALL guaranteed outward normals!
   if (axis === 'z') {
     if (direction === -1) {
-      // High end at minZ, low at maxZ
-      // Back vertical wall (minZ)
-      pushTri(p00b, p10b, p10t);
-      pushTri(p00b, p10t, p00t);
-      // Left side triangle (minX)
-      pushTri(p00b, p00t, p01b);
-      // Right side triangle (maxX)
-      pushTri(p10b, p11b, p10t);
+      // High end at minZ (-Z), low at maxZ (+Z)
+      pushTriOutward(p00b, p10b, p10t, 0, 0, -1, [0, 0], [1, 0], [1, 1]);
+      pushTriOutward(p00b, p10t, p00t, 0, 0, -1, [0, 0], [1, 1], [0, 1]);
+      pushTriOutward(p00b, p01b, p00t, -1, 0, 0, [0, 0], [1, 0], [0, 1]);
+      pushTriOutward(p10b, p11b, p10t, 1, 0, 0, [0, 0], [1, 0], [0, 1]);
     } else {
-      // High end at maxZ, low at minZ
-      // Back vertical wall (maxZ)
-      pushTri(p11b, p01b, p01t);
-      pushTri(p11b, p01t, p11t);
-      // Left side triangle (minX)
-      pushTri(p01b, p00b, p01t);
-      // Right side triangle (maxX)
-      pushTri(p11b, p11t, p10b);
+      // High end at maxZ (+Z), low at minZ (-Z)
+      pushTriOutward(p11b, p01b, p01t, 0, 0, 1, [0, 0], [1, 0], [1, 1]);
+      pushTriOutward(p11b, p01t, p11t, 0, 0, 1, [0, 0], [1, 1], [0, 1]);
+      pushTriOutward(p01b, p00b, p01t, -1, 0, 0, [0, 0], [1, 0], [0, 1]);
+      pushTriOutward(p11b, p10b, p11t, 1, 0, 0, [0, 0], [1, 0], [0, 1]);
     }
   } else {
     if (direction === 1) {
-      // High end at maxX, low at minX
-      pushTri(p10b, p11b, p11t);
-      pushTri(p10b, p11t, p10t);
-      pushTri(p10b, p10t, p00b);
-      pushTri(p11b, p01b, p11t);
+      // High end at maxX (+X), low at minX (-X)
+      pushTriOutward(p10b, p11b, p11t, 1, 0, 0, [0, 0], [1, 0], [1, 1]);
+      pushTriOutward(p10b, p11t, p10t, 1, 0, 0, [0, 0], [1, 1], [0, 1]);
+      pushTriOutward(p10b, p00b, p10t, 0, 0, -1, [0, 0], [1, 0], [0, 1]);
+      pushTriOutward(p11b, p01b, p11t, 0, 0, 1, [0, 0], [1, 0], [0, 1]);
     } else {
-      // High end at minX, low at maxX
-      pushTri(p01b, p00b, p00t);
-      pushTri(p01b, p00t, p01t);
-      pushTri(p00b, p10b, p00t);
-      pushTri(p01b, p01t, p11b);
+      // High end at minX (-X), low at maxX (+X)
+      pushTriOutward(p01b, p00b, p00t, -1, 0, 0, [0, 0], [1, 0], [1, 1]);
+      pushTriOutward(p01b, p00t, p01t, -1, 0, 0, [0, 0], [1, 1], [0, 1]);
+      pushTriOutward(p00b, p10b, p00t, 0, 0, -1, [0, 0], [1, 0], [0, 1]);
+      pushTriOutward(p01b, p11b, p01t, 0, 0, 1, [0, 0], [1, 0], [0, 1]);
     }
   }
-
-  // Silence unused variable warning when lowY === highY (never happens for ramps)
-  void highY;
 
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -110,71 +139,95 @@ export function buildArena(): ArenaData {
   const ramps: RampSurface[] = [];
   const jumpPads: JumpPad[] = [];
 
-  // Shared materials with Roblox Rivals-style bright tactical colors
+  // Shared PBR materials with subtle bump relief, crisp reflections & Rivals-style tactical colors
+  const floorBump = createBumpTexture('grid', 14, 19);
+  const platBump = createBumpTexture('grid', 4, 3);
+  const panelBump = createBumpTexture('panel', 1, 1);
+
   const floorMat = new THREE.MeshStandardMaterial({
-    map: createFloorTexture('#dde5ee', 'rgba(15,23,42,0.12)', 'rgba(15,23,42,0.06)', 14, 19),
-    roughness: 0.78,
-    metalness: 0.04,
+    map: createFloorTexture('#dde5ee', 'rgba(15,23,42,0.14)', 'rgba(15,23,42,0.07)', 14, 19),
+    bumpMap: floorBump,
+    bumpScale: 0.035,
+    roughness: 0.56,
+    metalness: 0.14,
   });
 
   const centerPlatMat = new THREE.MeshStandardMaterial({
-    map: createFloorTexture('#334155', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0.07)', 4, 3),
-    roughness: 0.68,
-    metalness: 0.08,
+    map: createFloorTexture('#334155', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.08)', 4, 3),
+    bumpMap: platBump,
+    bumpScale: 0.04,
+    roughness: 0.44,
+    metalness: 0.28,
   });
 
   const sideWalkMat = new THREE.MeshStandardMaterial({
-    map: createFloorTexture('#475569', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.07)', 2, 7),
-    roughness: 0.7,
-    metalness: 0.08,
+    map: createFloorTexture('#475569', 'rgba(255,255,255,0.15)', 'rgba(255,255,255,0.08)', 2, 7),
+    bumpMap: createBumpTexture('grid', 2, 7),
+    bumpScale: 0.035,
+    roughness: 0.46,
+    metalness: 0.24,
   });
 
   const perimeterMat = new THREE.MeshStandardMaterial({
     map: createBlockTexture('#64748b', '#475569', '#f59e0b', 6, 1),
-    roughness: 0.76,
-    metalness: 0.06,
+    bumpMap: createBumpTexture('panel', 6, 1),
+    bumpScale: 0.06,
+    roughness: 0.62,
+    metalness: 0.18,
   });
 
   const wallBlueMat = new THREE.MeshStandardMaterial({
     map: createBlockTexture('#2563eb', '#1d4ed8', '#38bdf8'),
-    roughness: 0.6,
-    metalness: 0.08,
+    bumpMap: panelBump,
+    bumpScale: 0.055,
+    roughness: 0.42,
+    metalness: 0.22,
   });
 
   const wallRedMat = new THREE.MeshStandardMaterial({
     map: createBlockTexture('#dc2626', '#b91c1c', '#fb923c'),
-    roughness: 0.6,
-    metalness: 0.08,
+    bumpMap: panelBump,
+    bumpScale: 0.055,
+    roughness: 0.42,
+    metalness: 0.22,
   });
 
   const concreteBlockMat = new THREE.MeshStandardMaterial({
     map: createBlockTexture('#cbd5e1', '#94a3b8'),
-    roughness: 0.72,
-    metalness: 0.05,
+    bumpMap: panelBump,
+    bumpScale: 0.06,
+    roughness: 0.58,
+    metalness: 0.12,
   });
 
   const darkTrimMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
-    roughness: 0.55,
-    metalness: 0.25,
+    roughness: 0.36,
+    metalness: 0.55,
   });
 
   const yellowCrateMat = new THREE.MeshStandardMaterial({
     map: createCrateTexture('#f59e0b', '#d97706'),
-    roughness: 0.65,
-    metalness: 0.06,
+    bumpMap: panelBump,
+    bumpScale: 0.065,
+    roughness: 0.52,
+    metalness: 0.14,
   });
 
   const woodCrateMat = new THREE.MeshStandardMaterial({
     map: createCrateTexture('#c2854d', '#8c572b'),
-    roughness: 0.75,
-    metalness: 0.02,
+    bumpMap: panelBump,
+    bumpScale: 0.075,
+    roughness: 0.72,
+    metalness: 0.04,
   });
 
   const rampMat = new THREE.MeshStandardMaterial({
     map: createRampTexture('#64748b', 'rgba(255,212,59,0.55)'),
-    roughness: 0.72,
-    metalness: 0.08,
+    bumpMap: createBumpTexture('ribs', 1, 2),
+    bumpScale: 0.045,
+    roughness: 0.56,
+    metalness: 0.22,
   });
 
   const addBox = (
@@ -396,6 +449,7 @@ export function buildArena(): ArenaData {
     metalness: 0.6,
   });
 
+  const beamTex = createLightBeamTexture();
   for (const [px, pz] of padPositions) {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.85, 0.24, 24), padBaseMat);
     base.position.set(px, 0.12, pz);
@@ -405,17 +459,30 @@ export function buildArena(): ArenaData {
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0x22d3ee,
       emissive: 0x06b6d4,
-      emissiveIntensity: 1.2,
-      roughness: 0.2,
+      emissiveIntensity: 1.45,
+      roughness: 0.15,
     });
     const coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.08, 24), coreMat);
     coreMesh.position.set(px, 0.26, pz);
     group.add(coreMesh);
 
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      map: beamTex,
+      transparent: true,
+      opacity: 0.32,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 4.2, 20, 1, true), beamMat);
+    beam.position.set(px, 2.38, pz);
+    group.add(beam);
+
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0x67e8f9,
       transparent: true,
-      opacity: 0.7,
+      opacity: 0.8,
       side: THREE.DoubleSide,
     });
     const ringMesh = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.38, 28), ringMat);

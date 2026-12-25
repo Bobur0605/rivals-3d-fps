@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { buildArena, buildWedgeGeometry } from './arena';
 import {
   createBlockTexture,
+  createBumpTexture,
   createContainerTexture,
   createCrateTexture,
   createFloorTexture,
   createGrassTexture,
+  createLightBeamTexture,
   createRampTexture,
   createWoodDeckTexture,
 } from './textures';
@@ -53,8 +55,10 @@ function createHelpers(): BuilderHelpers {
 
   const defaultRampMat = new THREE.MeshStandardMaterial({
     map: createRampTexture('#64748b', 'rgba(255,212,59,0.55)'),
-    roughness: 0.72,
-    metalness: 0.08,
+    bumpMap: createBumpTexture('ribs', 1, 2),
+    bumpScale: 0.045,
+    roughness: 0.56,
+    metalness: 0.22,
   });
 
   const padBaseMat = new THREE.MeshStandardMaterial({
@@ -110,6 +114,7 @@ function createHelpers(): BuilderHelpers {
     group.add(mesh);
   };
 
+  const beamTex = createLightBeamTexture();
   const addJumpPad = (x: number, z: number, boostY = 17.2, y = 0, color = 0x22d3ee) => {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.85, 0.24, 24), padBaseMat);
     base.position.set(x, y + 0.12, z);
@@ -119,17 +124,30 @@ function createHelpers(): BuilderHelpers {
     const coreMat = new THREE.MeshStandardMaterial({
       color,
       emissive: color,
-      emissiveIntensity: 1.15,
-      roughness: 0.2,
+      emissiveIntensity: 1.45,
+      roughness: 0.15,
     });
     const coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.08, 24), coreMat);
     coreMesh.position.set(x, y + 0.26, z);
     group.add(coreMesh);
 
+    const beamMat = new THREE.MeshBasicMaterial({
+      color,
+      map: beamTex,
+      transparent: true,
+      opacity: 0.32,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 4.2, 20, 1, true), beamMat);
+    beam.position.set(x, y + 2.38, z);
+    group.add(beam);
+
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.8,
       side: THREE.DoubleSide,
     });
     const ringMesh = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.38, 28), ringMat);
@@ -173,23 +191,28 @@ function buildDocks(): ArenaData {
   const h = createHelpers();
   const radarFeatures: RadarRect[] = [];
 
+  const deckBump = createBumpTexture('wood', 10, 16);
+  const ribBump = createBumpTexture('ribs', 1, 1);
+  const panelBump = createBumpTexture('panel', 1, 1);
   const deckMat = new THREE.MeshStandardMaterial({
     map: createWoodDeckTexture(10, 16),
-    roughness: 0.85,
-    metalness: 0.02,
+    bumpMap: deckBump,
+    bumpScale: 0.055,
+    roughness: 0.76,
+    metalness: 0.04,
   });
   const waterMat = new THREE.MeshStandardMaterial({
     color: 0x0284c7,
-    roughness: 0.25,
-    metalness: 0.35,
+    roughness: 0.16,
+    metalness: 0.62,
   });
-  const cRed = new THREE.MeshStandardMaterial({ map: createContainerTexture('#b91c1c', '#991b1b'), roughness: 0.58 });
-  const cTeal = new THREE.MeshStandardMaterial({ map: createContainerTexture('#0f766e', '#115e59'), roughness: 0.58 });
-  const cOrange = new THREE.MeshStandardMaterial({ map: createContainerTexture('#c2410c', '#9a3412'), roughness: 0.58 });
-  const cNavy = new THREE.MeshStandardMaterial({ map: createContainerTexture('#1e3a8a', '#172554'), roughness: 0.58 });
-  const crateMat = new THREE.MeshStandardMaterial({ map: createCrateTexture('#eab308', '#a16207'), roughness: 0.7 });
-  const concreteMat = new THREE.MeshStandardMaterial({ map: createBlockTexture('#64748b', '#475569'), roughness: 0.75 });
-  const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.5 });
+  const cRed = new THREE.MeshStandardMaterial({ map: createContainerTexture('#b91c1c', '#991b1b'), bumpMap: ribBump, bumpScale: 0.09, roughness: 0.44, metalness: 0.35 });
+  const cTeal = new THREE.MeshStandardMaterial({ map: createContainerTexture('#0f766e', '#115e59'), bumpMap: ribBump, bumpScale: 0.09, roughness: 0.44, metalness: 0.35 });
+  const cOrange = new THREE.MeshStandardMaterial({ map: createContainerTexture('#c2410c', '#9a3412'), bumpMap: ribBump, bumpScale: 0.09, roughness: 0.44, metalness: 0.35 });
+  const cNavy = new THREE.MeshStandardMaterial({ map: createContainerTexture('#1e3a8a', '#172554'), bumpMap: ribBump, bumpScale: 0.09, roughness: 0.44, metalness: 0.35 });
+  const crateMat = new THREE.MeshStandardMaterial({ map: createCrateTexture('#eab308', '#a16207'), bumpMap: panelBump, bumpScale: 0.065, roughness: 0.58, metalness: 0.1 });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: createBlockTexture('#64748b', '#475569'), bumpMap: panelBump, bumpScale: 0.06, roughness: 0.62, metalness: 0.14 });
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.65 });
 
   // Surrounding ocean water
   const ocean = new THREE.Mesh(new THREE.PlaneGeometry(360, 360), waterMat);
@@ -316,26 +339,42 @@ function buildCrossroads(): ArenaData {
   const h = createHelpers();
   const radarFeatures: RadarRect[] = [];
 
+  const grassBump = createBumpTexture('grid', 12, 12);
+  const roadBump = createBumpTexture('grid', 4, 4);
+  const panelBump = createBumpTexture('panel', 1, 1);
+
   const grassMat = new THREE.MeshStandardMaterial({
     map: createGrassTexture(12, 12),
-    roughness: 0.82,
+    bumpMap: grassBump,
+    bumpScale: 0.04,
+    roughness: 0.78,
+    metalness: 0.02,
   });
   const roadMat = new THREE.MeshStandardMaterial({
     map: createFloorTexture('#475569', 'rgba(255,255,255,0.1)', 'rgba(255,255,255,0.04)', 4, 4),
-    roughness: 0.78,
+    bumpMap: roadBump,
+    bumpScale: 0.035,
+    roughness: 0.58,
+    metalness: 0.12,
   });
   const stoneMat = new THREE.MeshStandardMaterial({
     map: createBlockTexture('#cbd5e1', '#94a3b8'),
-    roughness: 0.74,
+    bumpMap: panelBump,
+    bumpScale: 0.055,
+    roughness: 0.6,
+    metalness: 0.12,
   });
   const darkStone = new THREE.MeshStandardMaterial({
     map: createBlockTexture('#334155', '#1e293b', '#facc15'),
-    roughness: 0.7,
+    bumpMap: panelBump,
+    bumpScale: 0.06,
+    roughness: 0.48,
+    metalness: 0.24,
   });
-  const houseBlue = new THREE.MeshStandardMaterial({ map: createBlockTexture('#3b82f6', '#1d4ed8'), roughness: 0.65 });
-  const houseRed = new THREE.MeshStandardMaterial({ map: createBlockTexture('#ef4444', '#b91c1c'), roughness: 0.65 });
-  const houseGreen = new THREE.MeshStandardMaterial({ map: createBlockTexture('#10b981', '#047857'), roughness: 0.65 });
-  const houseYellow = new THREE.MeshStandardMaterial({ map: createBlockTexture('#f59e0b', '#d97706'), roughness: 0.65 });
+  const houseBlue = new THREE.MeshStandardMaterial({ map: createBlockTexture('#3b82f6', '#1d4ed8'), bumpMap: panelBump, bumpScale: 0.05, roughness: 0.48, metalness: 0.16 });
+  const houseRed = new THREE.MeshStandardMaterial({ map: createBlockTexture('#ef4444', '#b91c1c'), bumpMap: panelBump, bumpScale: 0.05, roughness: 0.48, metalness: 0.16 });
+  const houseGreen = new THREE.MeshStandardMaterial({ map: createBlockTexture('#10b981', '#047857'), bumpMap: panelBump, bumpScale: 0.05, roughness: 0.48, metalness: 0.16 });
+  const houseYellow = new THREE.MeshStandardMaterial({ map: createBlockTexture('#f59e0b', '#d97706'), bumpMap: panelBump, bumpScale: 0.05, roughness: 0.48, metalness: 0.16 });
 
   // Green studded grass base
   const floor = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 2, 1, halfL * 2 + 2), grassMat);
@@ -465,21 +504,29 @@ function buildBigArena(): ArenaData {
   const h = createHelpers();
   const radarFeatures: RadarRect[] = [];
 
+  const floorBump = createBumpTexture('grid', 20, 26);
+  const deckBump = createBumpTexture('grid', 6, 4);
+  const panelBump = createBumpTexture('panel', 1, 1);
+
   const floorMat = new THREE.MeshStandardMaterial({
     map: createFloorTexture('#1e293b', 'rgba(56,189,248,0.18)', 'rgba(255,255,255,0.06)', 20, 26),
-    roughness: 0.72,
-    metalness: 0.14,
+    bumpMap: floorBump,
+    bumpScale: 0.035,
+    roughness: 0.46,
+    metalness: 0.28,
   });
   const deckMat = new THREE.MeshStandardMaterial({
     map: createFloorTexture('#334155', 'rgba(250,204,21,0.2)', 'rgba(255,255,255,0.07)', 6, 4),
-    roughness: 0.65,
-    metalness: 0.18,
+    bumpMap: deckBump,
+    bumpScale: 0.04,
+    roughness: 0.42,
+    metalness: 0.32,
   });
-  const wallBlue = new THREE.MeshStandardMaterial({ map: createBlockTexture('#1d4ed8', '#1e40af', '#38bdf8'), roughness: 0.58 });
-  const wallRed = new THREE.MeshStandardMaterial({ map: createBlockTexture('#b91c1c', '#991b1b', '#fb7185'), roughness: 0.58 });
-  const concrete = new THREE.MeshStandardMaterial({ map: createBlockTexture('#64748b', '#475569'), roughness: 0.74 });
-  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.45 });
-  const yellowCrate = new THREE.MeshStandardMaterial({ map: createCrateTexture('#f59e0b', '#b45309'), roughness: 0.65 });
+  const wallBlue = new THREE.MeshStandardMaterial({ map: createBlockTexture('#1d4ed8', '#1e40af', '#38bdf8'), bumpMap: panelBump, bumpScale: 0.055, roughness: 0.4, metalness: 0.26 });
+  const wallRed = new THREE.MeshStandardMaterial({ map: createBlockTexture('#b91c1c', '#991b1b', '#fb7185'), bumpMap: panelBump, bumpScale: 0.055, roughness: 0.4, metalness: 0.26 });
+  const concrete = new THREE.MeshStandardMaterial({ map: createBlockTexture('#64748b', '#475569'), bumpMap: panelBump, bumpScale: 0.06, roughness: 0.58, metalness: 0.16 });
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.32, metalness: 0.65 });
+  const yellowCrate = new THREE.MeshStandardMaterial({ map: createCrateTexture('#f59e0b', '#b45309'), bumpMap: panelBump, bumpScale: 0.065, roughness: 0.52, metalness: 0.14 });
 
   // Stadium floor
   const floor = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 2, 1, halfL * 2 + 2), floorMat);

@@ -167,16 +167,33 @@ function raycastRamp(
     if (t2 && (!best || t2.distance < best.distance)) best = t2;
   };
 
+  const checkTri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
+    const t = raycastTriangle(origin, dir, a, b, c, best ? best.distance : maxDist);
+    if (t && (!best || t.distance < best.distance)) best = t;
+  };
+
   if (ramp.axis === 'z') {
     if (ramp.direction === -1) {
+      // High at minZ, low at maxZ: back wall + 2 side triangles
       checkWall(p00b, p10b, p10t, p00t);
+      checkTri(p00b, p01b, p00t);
+      checkTri(p10b, p11b, p10t);
     } else {
+      // High at maxZ, low at minZ
       checkWall(p11b, p01b, p01t, p11t);
+      checkTri(p01b, p00b, p01t);
+      checkTri(p11b, p10b, p11t);
     }
   } else if (ramp.direction === 1) {
+    // High at maxX, low at minX
     checkWall(p10b, p11b, p11t, p10t);
+    checkTri(p10b, p00b, p10t);
+    checkTri(p11b, p01b, p11t);
   } else {
+    // High at minX, low at maxX
     checkWall(p01b, p00b, p00t, p01t);
+    checkTri(p00b, p10b, p00t);
+    checkTri(p01b, p11b, p01t);
   }
 
   return best;

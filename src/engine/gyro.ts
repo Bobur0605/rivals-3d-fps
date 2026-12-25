@@ -92,18 +92,18 @@ export class GyroController {
       const normAngle = ((angle % 360) + 360) % 360;
 
       let yawDeg = -dAlpha;
-      let pitchDeg = -dBeta;
+      let pitchDeg = dBeta;
       if (normAngle === 90) {
-        // Landscape-left (top of phone on left)
-        yawDeg = -dAlpha;
-        pitchDeg = -dGamma;
-      } else if (normAngle === 270) {
-        // Landscape-right (top of phone on right)
+        // Landscape-left (top of phone on left) — inverted vertical converted
         yawDeg = -dAlpha;
         pitchDeg = dGamma;
+      } else if (normAngle === 270) {
+        // Landscape-right (top of phone on right) — inverted vertical converted
+        yawDeg = -dAlpha;
+        pitchDeg = -dGamma;
       } else if (normAngle === 180) {
         yawDeg = -dAlpha;
-        pitchDeg = dBeta;
+        pitchDeg = -dBeta;
       }
 
       // Subtle micro-jitter deadzone

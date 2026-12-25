@@ -8,13 +8,14 @@ export interface WeaponViewRig {
   baseRot: THREE.Euler;
 }
 
-function makeMat(color: number, roughness = 0.45, metalness = 0.35, emissive = 0, emissiveIntensity = 0): THREE.MeshStandardMaterial {
+function makeMat(color: number, roughness = 0.34, metalness = 0.55, emissive = 0, emissiveIntensity = 0): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color,
     roughness,
     metalness,
     emissive,
     emissiveIntensity,
+    envMapIntensity: 1.35,
   });
 }
 
