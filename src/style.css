@@ -4972,6 +4972,22 @@ dialog.acc-dialog::backdrop {
   color: #86efac;
 }
 
+.acc-legal-foot {
+  text-align: center;
+  font-size: 11px;
+  padding-top: 2px;
+}
+
+.acc-legal-foot a {
+  color: rgba(148, 163, 184, 0.9);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.acc-legal-foot a:hover {
+  color: var(--accent-cyan);
+}
+
 /* Profile Dialog Details */
 .prof-hero {
   display: flex;

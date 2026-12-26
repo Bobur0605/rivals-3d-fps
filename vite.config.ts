@@ -1,6 +1,19 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  plugins: [
+    {
+      name: 'privacy-route-rewrite',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url === '/privacy' || req.url === '/privacy/') {
+            req.url = '/privacy.html';
+          }
+          next();
+        });
+      },
+    },
+  ],
   server: {
     port: 5173,
     host: true,

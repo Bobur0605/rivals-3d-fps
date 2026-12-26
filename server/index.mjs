@@ -40,6 +40,16 @@ loadDotEnv();
 
 const PORT = Number(process.env.PORT || 3001);
 const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+const PUBLIC_DIR = path.resolve(__dirname, '../public');
+
+function cleanSiteVerification(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  const match = val.match(/content\s*=\s*["']([^"']+)["']/i);
+  return (match ? match[1] : val).replace(/["'<>]/g, '').trim();
+}
+
+const GOOGLE_SITE_VERIFICATION = cleanSiteVerification(process.env.GOOGLE_SITE_VERIFICATION);
 const accountStore = new AccountStore();
 const ONLINE_TARGET_ROUNDS = 10;
 const MAX_HP = 100;
@@ -231,6 +241,26 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
+  // Dedicated Privacy Policy page (/privacy) for Google OAuth branding verification
+  if (rawUrl === '/privacy' || rawUrl === '/privacy/' || rawUrl === '/privacy.html') {
+    const distPrivacy = path.join(DIST_DIR, 'privacy.html');
+    const pubPrivacy = path.join(PUBLIC_DIR, 'privacy.html');
+    const privacyFile = fs.existsSync(distPrivacy) ? distPrivacy : pubPrivacy;
+    fs.readFile(privacyFile, (err, data) => {
+      if (err) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Privacy policy not found');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+      res.end(data);
+    });
+    return;
+  }
+
   // Serve built frontend static files from dist/
   if (!fs.existsSync(DIST_DIR)) {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -264,11 +294,22 @@ const httpServer = http.createServer((req, res) => {
       res.end('Not found');
       return;
     }
+    let body = data;
+    if (
+      GOOGLE_SITE_VERIFICATION &&
+      path.basename(filePath) === 'index.html'
+    ) {
+      const html = data.toString('utf8');
+      if (!/name=["']google-site-verification["']/i.test(html)) {
+        const metaTag = `    <meta name="google-site-verification" content="${GOOGLE_SITE_VERIFICATION}" />\n`;
+        body = Buffer.from(html.replace(/<\/head>/i, `${metaTag}  </head>`), 'utf8');
+      }
+    }
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': cacheControl,
     });
-    res.end(data);
+    res.end(body);
   });
 });
 

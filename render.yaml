@@ -10,6 +10,8 @@ services:
     envVars:
       - key: GOOGLE_CLIENT_ID
         sync: false
+      - key: GOOGLE_SITE_VERIFICATION
+        sync: false
       - key: DATABASE_URL
         sync: false
       - key: SESSION_SECRET
