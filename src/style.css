@@ -167,55 +167,85 @@ body {
   transition: opacity 0.18s ease-out;
 }
 
-/* Sniper ADS Scope */
+/* Sniper ADS Scope (wide clear optical lens + crisp reticle) */
 .scope-overlay {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 12;
-  background: radial-gradient(circle at center, transparent 22%, rgba(2, 6, 23, 0.96) 24.5%, rgba(2, 6, 23, 1) 100%);
+  background: radial-gradient(
+    circle closest-side at center,
+    transparent 74%,
+    rgba(6, 14, 30, 0.42) 77%,
+    rgba(2, 6, 23, 0.96) 79.5%,
+    rgba(2, 6, 23, 1) 100%
+  );
 }
 
 .scope-ring {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: min(56vh, 56vw);
-  height: min(56vh, 56vw);
-  border: 2px solid rgba(56, 189, 248, 0.65);
+  width: min(79vh, 79vw);
+  height: min(79vh, 79vw);
+  width: min(79dvh, 79vw);
+  height: min(79dvh, 79vw);
+  border: 2.5px solid rgba(56, 189, 248, 0.72);
   border-radius: 50%;
+  box-shadow:
+    inset 0 0 28px rgba(2, 6, 23, 0.58),
+    0 0 18px rgba(56, 189, 248, 0.22);
   transform: translate(-50%, -50%);
 }
 
 .scope-h,
 .scope-v {
   position: absolute;
-  background: rgba(248, 250, 252, 0.7);
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(248, 250, 252, 0.78);
 }
 
 .scope-h {
-  top: 50%;
-  left: 0;
-  right: 0;
+  width: min(79vh, 79vw);
+  width: min(79dvh, 79vw);
   height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(2, 6, 23, 0.95) 0%,
+    rgba(2, 6, 23, 0.95) 20%,
+    rgba(248, 250, 252, 0.76) 20.5%,
+    rgba(248, 250, 252, 0.76) 79.5%,
+    rgba(2, 6, 23, 0.95) 80%,
+    rgba(2, 6, 23, 0.95) 100%
+  );
 }
 
 .scope-v {
-  left: 50%;
-  top: 0;
-  bottom: 0;
   width: 1px;
+  height: min(79vh, 79vw);
+  height: min(79dvh, 79vw);
+  background: linear-gradient(
+    180deg,
+    rgba(2, 6, 23, 0.95) 0%,
+    rgba(2, 6, 23, 0.95) 20%,
+    rgba(248, 250, 252, 0.76) 20.5%,
+    rgba(248, 250, 252, 0.76) 79.5%,
+    rgba(2, 6, 23, 0.95) 80%,
+    rgba(2, 6, 23, 0.95) 100%
+  );
 }
 
 .scope-dot {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: #ef4444;
-  box-shadow: 0 0 8px #ef4444;
+  box-shadow: 0 0 10px #ef4444;
   transform: translate(-50%, -50%);
 }
 

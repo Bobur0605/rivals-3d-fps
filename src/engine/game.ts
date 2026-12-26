@@ -575,9 +575,12 @@ export class RivalsGame {
         this.audio.unlock();
         this.weapons.triggerFireTap();
       },
-      onAlt: () => {
+      onAltDown: () => {
         this.audio.unlock();
-        this.weapons.triggerSecondary();
+        this.weapons.triggerSecondaryDown();
+      },
+      onAltUp: () => {
+        this.weapons.triggerSecondaryUp();
       },
       onJump: () => this.player.triggerJump(),
       onSlidePress: () => this.player.triggerSlidePress(),
@@ -2644,9 +2647,17 @@ export class RivalsGame {
     if (msg.type === 'opp_shot') {
       this.remoteAlertTimers.set(msg.slot, 0.55);
       this.botAlertTimer = 0.55;
-      this.audio.playBotShot();
       const fromVec = new THREE.Vector3(msg.from[0], msg.from[1], msg.from[2]);
       const toVec = new THREE.Vector3(msg.to[0], msg.to[1], msg.to[2]);
+      const shooterDist = this.camera.position.distanceTo(fromVec);
+      const shooterPan = this.computeStereoPan(fromVec);
+      this.audio.playBotShot(shooterDist, shooterPan);
+      this.triggerBulletFlybyAudio(
+        fromVec,
+        toVec,
+        msg.weapon === 'sniper' ? 370 : msg.weapon === 'shotgun' ? 195 : 265,
+        msg.weapon === 'sniper'
+      );
       const shotDelta = new THREE.Vector3().subVectors(toVec, fromVec);
       const shotDist = shotDelta.length();
       let remoteSurfaceHit: ReturnType<typeof raycastWorld> = null;
@@ -3448,6 +3459,39 @@ export class RivalsGame {
     }
   }
 
+  private computeStereoPan(worldPos: THREE.Vector3): number {
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    const toSound = new THREE.Vector3().subVectors(worldPos, this.camera.position);
+    const len = toSound.length();
+    if (len < 0.05) return 0;
+    return THREE.MathUtils.clamp(toSound.dot(right) / len, -1, 1);
+  }
+
+  private triggerBulletFlybyAudio(
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    bulletSpeed: number,
+    isSniper: boolean
+  ): void {
+    const seg = new THREE.Vector3().subVectors(to, from);
+    const segLen = seg.length();
+    if (segLen < 1.5) return;
+    const dir = seg.clone().divideScalar(segLen);
+    const head = this.camera.position;
+    const toHead = new THREE.Vector3().subVectors(head, from);
+    const proj = toHead.dot(dir);
+    // Only play flyby when the bullet actually travels past the player's position
+    if (proj <= 0.8 || proj >= segLen + 0.5) return;
+
+    const closest = from.clone().addScaledVector(dir, Math.min(segLen, proj));
+    const closestDist = closest.distanceTo(head);
+    if (closestDist > 5.2) return;
+
+    const pan = this.computeStereoPan(closest);
+    const delaySec = Math.max(0, proj / Math.max(60, bulletSpeed));
+    this.audio.playBulletFlyby(closestDist, pan, { delaySec, isSniper });
+  }
+
   private showDamageDirection(sourcePos: THREE.Vector3): void {
     const dx = sourcePos.x - this.player.position.x;
     const dz = sourcePos.z - this.player.position.z;
@@ -4048,7 +4092,12 @@ export class RivalsGame {
         );
         if (botShot) {
           this.botAlertTimer = 0.55;
-          this.audio.playBotShot();
+          const shooterDist = this.camera.position.distanceTo(botShot.from);
+          const shooterPan = this.computeStereoPan(botShot.from);
+          this.audio.playBotShot(shooterDist, shooterPan);
+          if (!botShot.hitPlayer) {
+            this.triggerBulletFlybyAudio(botShot.from, botShot.to, 190, false);
+          }
           const shotDir = new THREE.Vector3().subVectors(botShot.to, botShot.from).normalize();
           const botWallHit = !botShot.hitPlayer ? botShot.worldHit : null;
           this.effects.spawnTracer(

@@ -381,8 +381,8 @@ export class EffectsManager {
     const isShotgun = weapon === 'shotgun';
     const isBot = weapon === 'bot';
 
-    const speed = isSniper ? 250 : isShotgun ? 132 : isBot ? 128 : weapon === 'pistol' ? 158 : 178;
-    const maxStreakLen = isSniper ? 9.5 : isShotgun ? 3.2 : isBot ? 4.4 : 5.4;
+    const speed = isSniper ? 370 : isShotgun ? 195 : isBot ? 190 : weapon === 'pistol' ? 235 : 265;
+    const maxStreakLen = isSniper ? 12.5 : isShotgun ? 4.5 : isBot ? 6.0 : weapon === 'pistol' ? 6.2 : 7.4;
     const radius = Math.max(0.018, thickness * (isSniper ? 1.15 : 1.05));
 
     // 1. Physical traveling bullet slug + glowing plasma/tracer streak

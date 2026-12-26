@@ -54,6 +54,7 @@ export interface WeaponHudState {
 }
 
 const KATANA_DASH_COOLDOWN = 2.4;
+const SCOPE_HOLD_THRESHOLD_MS = 220;
 
 export class WeaponManager {
   public activeId: WeaponId = 'rifle';
@@ -76,6 +77,12 @@ export class WeaponManager {
   private slashAnim = 0; // >0 during katana swing
   private dashCooldown = 0;
   private scoped = false;
+  private scopeBtnHeld = false;
+  private scopePressStartMs = 0;
+  private scopeOpenedOnPress = false;
+  private resumeScopeAfterReload = false;
+  private resumeScopeAfterBolt = false;
+  private boltUnscopeDelay = 0;
 
   private firingHeld = false;
   private fireJustPressed = false;
@@ -155,7 +162,7 @@ export class WeaponManager {
     this.fireCooldown = 0;
     this.dashCooldown = 0;
     this.grenadeRegenTimer = 0;
-    this.setScoped(false);
+    this.resetScopeState();
     this.clearGrenades();
     this.switchWeapon(this.loadout[0] ?? 'rifle', true);
   }
@@ -208,13 +215,15 @@ export class WeaponManager {
         this.firingHeld = true;
         this.fireJustPressed = true;
       } else if (e.button === 2) {
-        this.handleSecondaryAction();
+        this.handleSecondaryDown();
       }
     };
 
     const onMouseUp = (e: MouseEvent) => {
       if (e.button === 0) {
         this.firingHeld = false;
+      } else if (e.button === 2) {
+        this.handleSecondaryUp();
       }
     };
 
@@ -273,21 +282,25 @@ export class WeaponManager {
     this.fireJustPressed = true;
   }
 
-  public triggerSecondary(): void {
-    this.handleSecondaryAction();
+  public triggerSecondaryDown(): void {
+    this.handleSecondaryDown();
+  }
+
+  public triggerSecondaryUp(): void {
+    this.handleSecondaryUp();
   }
 
   public clearInput(): void {
     this.firingHeld = false;
     this.fireJustPressed = false;
-    this.setScoped(false);
+    this.resetScopeState();
   }
 
   public setViewVisible(visible: boolean): void {
     this.viewRoot.visible = visible;
     if (!visible) {
       this.muzzleFlash.visible = false;
-      this.setScoped(false);
+      this.resetScopeState();
     }
   }
 
@@ -299,12 +312,21 @@ export class WeaponManager {
     this.reloading = false;
     this.reloadTimer = 0;
     this.switchAnim = silent ? 0 : 1;
-    this.setScoped(false);
+    this.resetScopeState();
     this.player.setSpeedMultiplier(WEAPONS[id].moveSpeedMult);
     if (!silent) this.audio.playSwitch();
   }
 
   public adsSensMult = 0.42;
+
+  private resetScopeState(): void {
+    this.scopeBtnHeld = false;
+    this.scopeOpenedOnPress = false;
+    this.resumeScopeAfterReload = false;
+    this.resumeScopeAfterBolt = false;
+    this.boltUnscopeDelay = 0;
+    this.setScoped(false);
+  }
 
   private setScoped(val: boolean): void {
     this.scoped = val && WEAPONS[this.activeId].adsFov !== undefined;
@@ -313,11 +335,44 @@ export class WeaponManager {
     this.rigs[this.activeId].root.visible = !this.scoped;
   }
 
-  private handleSecondaryAction(): void {
+  /**
+   * Hybrid Tap-to-Toggle + Hold-to-ADS secondary button handler:
+   * - Quick tap (< 220ms): toggles Sniper scope ON / OFF
+   * - Press & hold (>= 220ms): stays scoped while held, exits immediately on release!
+   */
+  private handleSecondaryDown(): void {
     const def = WEAPONS[this.activeId];
-    if (def.id === 'sniper' && !this.reloading) {
-      this.setScoped(!this.scoped);
-      this.audio.playSwitch();
+    if (def.id === 'sniper') {
+      this.scopeBtnHeld = true;
+      this.scopePressStartMs = performance.now();
+
+      // If currently reloading or cycling bolt while unscoped, allow toggling queued auto-rescope
+      if (this.reloading || (this.resumeScopeAfterBolt && !this.scoped)) {
+        if (this.resumeScopeAfterReload || this.resumeScopeAfterBolt) {
+          this.resumeScopeAfterReload = false;
+          this.resumeScopeAfterBolt = false;
+          this.boltUnscopeDelay = 0;
+          this.scopeOpenedOnPress = false;
+        } else {
+          if (this.reloading) this.resumeScopeAfterReload = true;
+          else this.resumeScopeAfterBolt = true;
+          this.scopeOpenedOnPress = true;
+        }
+        return;
+      }
+
+      if (!this.scoped) {
+        this.setScoped(true);
+        this.scopeOpenedOnPress = true;
+        this.audio.playSwitch();
+      } else {
+        this.resumeScopeAfterReload = false;
+        this.resumeScopeAfterBolt = false;
+        this.boltUnscopeDelay = 0;
+        this.setScoped(false);
+        this.scopeOpenedOnPress = false;
+        this.audio.playSwitch();
+      }
     } else if (def.id === 'katana' && this.dashCooldown <= 0) {
       this.dashCooldown = KATANA_DASH_COOLDOWN;
       this.player.applyDash(25.5);
@@ -326,13 +381,38 @@ export class WeaponManager {
     }
   }
 
-  public tryReload(): void {
+  private handleSecondaryUp(): void {
+    if (!this.scopeBtnHeld) return;
+    this.scopeBtnHeld = false;
+    const heldMs = performance.now() - this.scopePressStartMs;
+    const wasHoldToAds = this.scopeOpenedOnPress && heldMs >= SCOPE_HOLD_THRESHOLD_MS;
+    this.scopeOpenedOnPress = false;
+
+    if (wasHoldToAds) {
+      this.resumeScopeAfterReload = false;
+      this.resumeScopeAfterBolt = false;
+      this.boltUnscopeDelay = 0;
+      if (this.scoped) {
+        this.setScoped(false);
+        this.audio.playSwitch();
+      }
+    }
+  }
+
+  public tryReload(forceRememberScope = false): void {
     const def = WEAPONS[this.activeId];
     if (def.kind !== 'hitscan' || this.reloading) return;
     const st = this.ammo[this.activeId];
     if (st.mag >= def.magSize || (!this.infiniteAmmo && st.reserve <= 0)) return;
+
+    const shouldResumeScope =
+      def.id === 'sniper' &&
+      (forceRememberScope || this.scoped || this.resumeScopeAfterBolt || this.boltUnscopeDelay > 0);
     this.reloading = true;
     this.reloadTimer = def.reloadTime;
+    this.resumeScopeAfterReload = shouldResumeScope;
+    this.resumeScopeAfterBolt = false;
+    this.boltUnscopeDelay = 0;
     this.setScoped(false);
     this.audio.playReload();
   }
@@ -367,7 +447,15 @@ export class WeaponManager {
     const st = this.ammo[this.activeId];
 
     if (active) {
-      // Reload completion
+      // Sniper post-shot bolt-action cycle: unscope briefly while chambering, then snap right back!
+      if (this.boltUnscopeDelay > 0) {
+        this.boltUnscopeDelay -= dt;
+        if (this.boltUnscopeDelay <= 0 && !this.reloading && this.activeId === 'sniper' && this.resumeScopeAfterBolt) {
+          this.setScoped(false);
+        }
+      }
+
+      // Reload completion -> auto re-enter scope if player fired/reloaded while scoped!
       if (this.reloading) {
         this.reloadTimer -= dt;
         if (this.reloadTimer <= 0) {
@@ -381,7 +469,18 @@ export class WeaponManager {
             st.reserve -= take;
           }
           this.reloading = false;
+          if (this.resumeScopeAfterReload && this.activeId === 'sniper') {
+            this.resumeScopeAfterReload = false;
+            this.resumeScopeAfterBolt = false;
+            this.setScoped(true);
+            this.audio.playSwitch();
+          }
         }
+      } else if (this.resumeScopeAfterBolt && this.fireCooldown <= 0 && this.activeId === 'sniper') {
+        this.resumeScopeAfterBolt = false;
+        this.boltUnscopeDelay = 0;
+        this.setScoped(true);
+        this.audio.playSwitch();
       }
 
       // Firing
@@ -394,7 +493,7 @@ export class WeaponManager {
       this.fireJustPressed = false;
     }
 
-    // Animate view-model rig (sway, recoil, reload dip, equip lift, katana swing)
+    // Animate view-model rig (sway, recoil, reload dip, sniper bolt-cycle tilt, equip lift, katana swing)
     this.switchAnim = Math.max(0, this.switchAnim - dt * 5.2);
     this.recoilKick = Math.max(0, this.recoilKick - dt * 6.5);
     if (this.slashAnim > 0) this.slashAnim = Math.max(0, this.slashAnim - dt * 5.5);
@@ -404,19 +503,24 @@ export class WeaponManager {
 
     const rig = this.rigs[this.activeId];
     const reloadDip = this.reloading ? Math.sin(Math.min(1, 1 - this.reloadTimer / def.reloadTime) * Math.PI) * 0.28 : 0;
+    const sniperCooldownTotal = 1 / WEAPONS.sniper.fireRate;
+    const boltCycle =
+      def.id === 'sniper' && !this.reloading && !this.scoped && this.fireCooldown > 0
+        ? Math.sin(Math.min(1, 1 - this.fireCooldown / sniperCooldownTotal) * Math.PI)
+        : 0;
     const switchDip = this.switchAnim * 0.34;
     const slashProgress = this.slashAnim > 0 ? Math.sin((1 - this.slashAnim) * Math.PI) : 0;
 
     rig.root.position.set(
-      rig.basePos.x + Math.cos(this.swayTime) * swayAmp - slashProgress * 0.26,
-      rig.basePos.y + Math.abs(Math.sin(this.swayTime)) * swayAmp * 0.8 - reloadDip - switchDip,
-      rig.basePos.z + this.recoilKick * 0.14 - slashProgress * 0.18
+      rig.basePos.x + Math.cos(this.swayTime) * swayAmp - slashProgress * 0.26 - boltCycle * 0.05,
+      rig.basePos.y + Math.abs(Math.sin(this.swayTime)) * swayAmp * 0.8 - reloadDip - switchDip - boltCycle * 0.06,
+      rig.basePos.z + this.recoilKick * 0.14 - slashProgress * 0.18 + boltCycle * 0.06
     );
 
     rig.root.rotation.set(
-      rig.baseRot.x + this.recoilKick * 0.22 - reloadDip * 1.15 - slashProgress * 0.5,
-      rig.baseRot.y + slashProgress * 0.95,
-      rig.baseRot.z + (this.reloading ? -0.4 : 0) + slashProgress * 1.25
+      rig.baseRot.x + this.recoilKick * 0.22 - reloadDip * 1.15 - slashProgress * 0.5 + boltCycle * 0.16,
+      rig.baseRot.y + slashProgress * 0.95 + boltCycle * 0.18,
+      rig.baseRot.z + (this.reloading ? -0.4 : 0) + slashProgress * 1.25 - boltCycle * 0.34
     );
 
     return {
@@ -595,9 +699,15 @@ export class WeaponManager {
       }
     }
 
-    // Auto-reload when mag runs empty
-    if (st.mag === 0 && st.reserve > 0) {
-      this.tryReload();
+    const wasScopedSniper = def.id === 'sniper' && this.scoped;
+
+    // Auto-reload when mag runs empty (remembering Sniper scope state so it returns after reload!)
+    if (st.mag === 0 && (this.infiniteAmmo || st.reserve > 0)) {
+      this.tryReload(wasScopedSniper);
+    } else if (wasScopedSniper) {
+      // Unscope briefly after a short impact follow-through while cycling the bolt, then auto-rescope!
+      this.boltUnscopeDelay = 0.14;
+      this.resumeScopeAfterBolt = true;
     }
   }
 

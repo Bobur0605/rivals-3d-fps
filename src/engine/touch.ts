@@ -44,7 +44,8 @@ export interface TouchCallbacks {
   onLook: (dx: number, dy: number) => void;
   onFireChange: (held: boolean) => void;
   onFireTap: () => void;
-  onAlt: () => void;
+  onAltDown: () => void;
+  onAltUp: () => void;
   onJump: () => void;
   onSlidePress: () => void;
   onSlideHold: (held: boolean) => void;
@@ -106,6 +107,7 @@ export class TouchController {
   private lookLastY = 0;
 
   private firePointerId: number | null = null;
+  private altPointerId: number | null = null;
   private slidePointerId: number | null = null;
 
   // Drag state inside HUD editor
@@ -313,6 +315,7 @@ export class TouchController {
     this.joyPointerId = null;
     this.lookPointerId = null;
     this.firePointerId = null;
+    this.altPointerId = null;
     this.slidePointerId = null;
     this.moveX = 0;
     this.moveY = 0;
@@ -322,8 +325,10 @@ export class TouchController {
     this.refs.joyBase.classList.remove('active');
     this.refs.joyBase.classList.remove('sprinting');
     this.refs.fireBtn.classList.remove('pressed');
+    this.refs.altBtn.classList.remove('pressed');
     this.refs.slideBtn.classList.remove('pressed');
     this.cb.onFireChange(false);
+    this.cb.onAltUp();
     this.cb.onSlideHold(false);
     this.applyLayout();
   }
@@ -545,6 +550,10 @@ export class TouchController {
         this.firePointerId = null;
         this.refs.fireBtn.classList.remove('pressed');
         this.cb.onFireChange(false);
+      } else if (pe.pointerId === this.altPointerId) {
+        this.altPointerId = null;
+        this.refs.altBtn.classList.remove('pressed');
+        this.cb.onAltUp();
       } else if (pe.pointerId === this.slidePointerId) {
         this.slidePointerId = null;
         this.crouchHeld = false;
@@ -583,12 +592,15 @@ export class TouchController {
       this.cb.onFireChange(true);
     });
 
-    // === Secondary Action (Scope / Dash) ===
+    // === Secondary Action (Hybrid Tap-or-Hold Scope / Katana Dash) ===
     this.on(this.refs.altBtn, 'pointerdown', (e) => {
       if (this.editing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      this.cb.onAlt();
+      const pe = e as PointerEvent;
+      pe.preventDefault();
+      pe.stopPropagation();
+      this.altPointerId = pe.pointerId;
+      this.refs.altBtn.classList.add('pressed');
+      this.cb.onAltDown();
     });
 
     // === Jump Button ===

@@ -95,7 +95,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     reloadTime: 1.9,
     recoilPitch: 0.062,
     recoilYaw: 0.012,
-    adsFov: 26,
+    adsFov: 18,
     tracerColor: 0x38bdf8,
     moveSpeedMult: 0.93,
   },
