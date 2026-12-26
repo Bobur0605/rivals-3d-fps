@@ -368,6 +368,37 @@
           <h1 class="title" id="overlay-title">RIVALS<span>3D</span></h1>
           <div class="logo-tag" id="overlay-tag">1V1 DUEL • FIRST TO 5</div>
         </div>
+
+        <!-- Account Profile & Wallet Bar (Top-right in 3D Lobby, inline in Pause/Match-End) -->
+        <button id="account-bar" class="account-bar" type="button" aria-label="Profil, level va pullar">
+          <div class="acc-bar-avatar" id="acc-bar-avatar" aria-hidden="true">G</div>
+          <div class="acc-bar-info">
+            <div class="acc-bar-top">
+              <span class="acc-bar-name" id="acc-bar-name">KIRILMAGAN</span>
+              <span class="acc-bar-badge ghost" id="acc-bar-badge">GHOST</span>
+            </div>
+            <div class="acc-bar-progress-row">
+              <span class="acc-bar-level" id="acc-bar-level">LVL 1</span>
+              <div class="acc-bar-xp-track">
+                <div class="acc-bar-xp-fill" id="acc-bar-xp-fill"></div>
+              </div>
+            </div>
+          </div>
+          <div class="acc-bar-coins" title="Pullaringiz">
+            <svg class="coin-svg" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" fill="url(#coinGradBar)" stroke="#fef08a" stroke-width="1.5"/>
+              <text x="12" y="16" text-anchor="middle" font-size="11" font-weight="900" fill="#451a03">R</text>
+              <defs>
+                <linearGradient id="coinGradBar" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#fef08a"/>
+                  <stop offset="100%" stop-color="#f59e0b"/>
+                </linearGradient>
+              </defs>
+            </svg>
+            <span id="acc-bar-coins">0</span>
+          </div>
+        </button>
+
         <p class="subtitle" id="overlay-subtitle">
           Arena'ni tanlang, qurol to'plamini sozlang va 1v1 duelni boshlang!
         </p>
@@ -423,6 +454,30 @@
             <div class="stat-box">
               <div class="stat-val" id="stat-damage">0</div>
               <div class="stat-lbl">Zarar</div>
+            </div>
+          </div>
+
+          <!-- Match Progression Reward Card (XP + Coins earned after VS Bot or Online match) -->
+          <div class="match-reward-card hidden" id="match-reward-card" aria-live="polite">
+            <div class="reward-card-head">
+              <span class="reward-card-title">MATCH MUKOFOTI</span>
+              <span class="reward-levelup-badge hidden" id="reward-levelup-badge">LEVEL UP!</span>
+            </div>
+            <div class="reward-pills">
+              <div class="reward-pill xp">
+                <span class="reward-pill-lbl">TAJRIBA</span>
+                <strong id="reward-xp-val">+0 XP</strong>
+              </div>
+              <div class="reward-pill coins">
+                <span class="reward-pill-lbl">PUL</span>
+                <strong id="reward-coins-val">+0 💰</strong>
+              </div>
+            </div>
+            <div class="reward-xp-meta">
+              <span id="reward-level-text">LVL 1 • 0 / 100 XP</span>
+            </div>
+            <div class="reward-xp-track">
+              <div class="reward-xp-fill" id="reward-xp-fill"></div>
             </div>
           </div>
 
@@ -749,6 +804,221 @@
         </div>
       </div>
     </div>
+
+    <!-- Account Entry Modal (Ghost / Google Account) -->
+    <dialog id="auth-dialog" class="acc-dialog" closedby="none" aria-labelledby="auth-dialog-title">
+      <div class="acc-dialog-card">
+        <div class="acc-dialog-head">
+          <div>
+            <div class="acc-kicker">RIVALS 3D • AKKAUNT</div>
+            <h1 class="acc-dialog-title" id="auth-dialog-title">AKKAUNT YARATISH YOKI KIRISH</h1>
+          </div>
+          <button id="auth-dialog-close" class="acc-close-btn hidden" type="button" aria-label="Yopish">✕</button>
+        </div>
+
+        <p class="acc-dialog-sub">
+          Levelingiz va to'plagan pullaringiz saqlanib borishi uchun <strong>Ghost</strong> yoki <strong>Google</strong> akkaunt bilan kiring.
+        </p>
+
+        <!-- Option 1: Ghost Account -->
+        <section class="acc-method-card ghost">
+          <div class="acc-method-head">
+            <span class="acc-method-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                <path d="M12 2C7.58 2 4 5.58 4 10v9.5c0 .7.8 1.1 1.35.67l2.15-1.67 2.25 1.75c.44.34 1.06.34 1.5 0L12 19.67l.75.58c.44.34 1.06.34 1.5 0l2.25-1.75 2.15 1.67c.55.43 1.35.03 1.35-.67V10c0-4.42-3.58-8-8-8zm-2.5 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/>
+              </svg>
+            </span>
+            <div>
+              <h2 class="acc-method-title">GHOST AKKAUNT</h2>
+              <p class="acc-method-desc">Parolsiz, 1 soniyada kiring — level va pullar saqlanadi, keyin Google'ga ulash mumkin.</p>
+            </div>
+          </div>
+
+          <form id="ghost-auth-form" class="acc-form" method="post" action="/api/auth/ghost" novalidate>
+            <div class="acc-field">
+              <label for="ghost-name-input">O'yinchi nomi (ixtiyoriy)</label>
+              <input
+                id="ghost-name-input"
+                name="nickname"
+                type="text"
+                maxlength="16"
+                autocomplete="nickname"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                enterkeyhint="done"
+                aria-describedby="ghost-name-help"
+                placeholder="Masalan: Ghost_Pro"
+                autofocus
+              />
+              <span id="ghost-name-help" class="acc-field-help">Bo'sh qoldirsangiz avtomatik Ghost nomi yaratiladi (2–16 belgi).</span>
+            </div>
+            <button id="ghost-submit-btn" class="acc-btn primary" type="submit">
+              GHOST AKKAUNT BILAN KIRISH
+            </button>
+          </form>
+        </section>
+
+        <div class="acc-divider"><span>YOKI</span></div>
+
+        <!-- Option 2: Google Account -->
+        <section class="acc-method-card google">
+          <div class="acc-method-head">
+            <span class="acc-method-icon google" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="19" height="19">
+                <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.3-2.04 3l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.48 0-.72-.06-1.41-.19-2.08H12z"/>
+                <path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.44l-3.3-2.56c-.9.6-2.05.96-3.32.96-2.56 0-4.73-1.73-5.5-4.05H3.1v2.64A10 10 0 0 0 12 22z"/>
+                <path fill="#4285F4" d="M6.5 13.91A6 6 0 0 1 6.18 12c0-.66.12-1.31.32-1.91V7.45H3.1A10 10 0 0 0 2 12c0 1.61.39 3.14 1.1 4.55l3.4-2.64z"/>
+                <path fill="#FBBC05" d="M12 6.04c1.47 0 2.79.5 3.83 1.5l2.87-2.87C16.95 3.04 14.7 2 12 2A10 10 0 0 0 3.1 7.45l3.4 2.64c.77-2.32 2.94-4.05 5.5-4.05z"/>
+              </svg>
+            </span>
+            <div>
+              <h2 class="acc-method-title">GOOGLE AKKAUNT</h2>
+              <p class="acc-method-desc">Istalgan telefon yoki kompyuterdan kirib level va pullaringizni davom ettiring.</p>
+            </div>
+          </div>
+
+          <div id="auth-google-slot" class="acc-google-slot"></div>
+          <button id="auth-google-fallback-btn" class="acc-btn google-btn hidden" type="button">
+            GOOGLE BILAN KIRISH
+          </button>
+          <p id="auth-google-hint" class="acc-google-hint hidden"></p>
+        </section>
+
+        <div id="auth-status" class="acc-status" role="status" aria-live="polite"></div>
+      </div>
+    </dialog>
+
+    <!-- Player Profile, Level, Wallet & Account Management Modal -->
+    <dialog id="profile-dialog" class="acc-dialog profile-dialog" closedby="any" aria-labelledby="profile-dialog-title">
+      <div class="acc-dialog-card">
+        <div class="acc-dialog-head">
+          <div>
+            <div class="acc-kicker">RIVALS 3D • PROFIL VA HAMYON</div>
+            <h1 class="acc-dialog-title" id="profile-dialog-title">O'YINCHI PROFILI</h1>
+          </div>
+          <button id="profile-dialog-close" class="acc-close-btn" type="button" aria-label="Yopish">✕</button>
+        </div>
+
+        <div class="prof-hero">
+          <div class="prof-avatar" id="prof-avatar" aria-hidden="true">G</div>
+          <div class="prof-identity">
+            <div class="prof-name-line">
+              <strong id="prof-name">Ghost</strong>
+              <span class="acc-bar-badge ghost" id="prof-provider-badge">GHOST</span>
+            </div>
+            <div class="prof-email" id="prof-email">Ghost akkaunt (qurilmada saqlangan)</div>
+          </div>
+        </div>
+
+        <!-- Level + Wallet Cards -->
+        <div class="prof-economy-grid">
+          <div class="prof-econ-card level">
+            <div class="prof-econ-top">
+              <span class="prof-econ-lbl">DARAJA (LEVEL)</span>
+              <strong class="prof-level-big" id="prof-level">LVL 1</strong>
+            </div>
+            <progress id="prof-xp-progress" class="prof-xp-progress" max="100" value="0"></progress>
+            <div class="prof-xp-sub" id="prof-xp-text">0 / 100 XP</div>
+          </div>
+
+          <div class="prof-econ-card wallet">
+            <div class="prof-econ-top">
+              <span class="prof-econ-lbl">BALANS (PUL)</span>
+              <span class="prof-coin-tag">R-COIN</span>
+            </div>
+            <div class="prof-coins-big">
+              <svg class="coin-svg lg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" fill="url(#coinGradProf)" stroke="#fef08a" stroke-width="1.5"/>
+                <text x="12" y="16" text-anchor="middle" font-size="11" font-weight="900" fill="#451a03">R</text>
+                <defs>
+                  <linearGradient id="coinGradProf" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#fef08a"/>
+                    <stop offset="100%" stop-color="#f59e0b"/>
+                  </linearGradient>
+                </defs>
+              </svg>
+              <strong id="prof-coins">0</strong>
+            </div>
+            <div class="prof-xp-sub">VS Bot va Online janglardan yig'iladi</div>
+          </div>
+        </div>
+
+        <!-- Career Stats -->
+        <div class="prof-stats-row">
+          <div class="prof-stat-box">
+            <strong id="prof-stat-matches">0</strong>
+            <span>Match</span>
+          </div>
+          <div class="prof-stat-box">
+            <strong id="prof-stat-wins">0</strong>
+            <span>G'alaba</span>
+          </div>
+          <div class="prof-stat-box">
+            <strong id="prof-stat-kills">0</strong>
+            <span>Kill</span>
+          </div>
+          <div class="prof-stat-box">
+            <strong id="prof-stat-headshots">0</strong>
+            <span>Headshot</span>
+          </div>
+        </div>
+
+        <!-- Edit Nickname Form -->
+        <form id="profile-name-form" class="acc-form prof-rename-form" method="post" action="/api/account/profile" novalidate>
+          <div class="acc-field">
+            <label for="profile-name-input">O'yinchi nomini o'zgartirish</label>
+            <div class="prof-rename-row">
+              <input
+                id="profile-name-input"
+                name="nickname"
+                type="text"
+                required
+                minlength="2"
+                maxlength="16"
+                autocomplete="nickname"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                enterkeyhint="done"
+                aria-describedby="profile-name-help"
+              />
+              <button id="profile-name-save-btn" class="acc-btn primary compact" type="submit">SAQLASH</button>
+            </div>
+            <span id="profile-name-help" class="acc-field-help">2–16 ta belgi. Online xonalarda ham shu ism ko'rinadi.</span>
+          </div>
+        </form>
+
+        <!-- Upgrade Ghost to Google Account -->
+        <section id="prof-link-google-box" class="prof-link-box hidden">
+          <div class="prof-link-head">
+            <strong>GHOST AKKAUNTNI GOOGLE'GA ULASH</strong>
+            <p>Hozirgi level, XP va pullaringizni saqlab qolgan holda Google akkauntga o'tkazing.</p>
+          </div>
+          <div id="prof-google-link-slot" class="acc-google-slot"></div>
+          <button id="prof-google-link-fallback" class="acc-btn google-btn hidden" type="button">
+            GOOGLE AKKAUNTGA ULASH
+          </button>
+          <p id="prof-google-link-hint" class="acc-google-hint hidden"></p>
+        </section>
+
+        <div id="profile-status" class="acc-status" role="status" aria-live="polite"></div>
+
+        <!-- Inline sign-out warning for unlinked Ghost accounts -->
+        <div id="prof-signout-confirm" class="prof-confirm hidden" role="alert">
+          <span>Ghost akkauntdan chiqsangiz, unga qaytib kirib bo'lmaydi. Davom etasizmi?</span>
+          <div class="prof-confirm-actions">
+            <button id="prof-signout-confirm-no" class="acc-btn secondary compact" type="button">BEKOR</button>
+            <button id="prof-signout-confirm-yes" class="acc-btn danger compact" type="button">HA, CHIQISH</button>
+          </div>
+        </div>
+
+        <div class="prof-footer-actions">
+          <button id="prof-switch-btn" class="acc-btn secondary" type="button">AKKAUNT ALMASHTIRISH</button>
+          <button id="prof-signout-btn" class="acc-btn danger" type="button">CHIQISH</button>
+        </div>
+      </div>
+    </dialog>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

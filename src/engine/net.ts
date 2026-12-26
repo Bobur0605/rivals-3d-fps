@@ -1,3 +1,4 @@
+import type { MatchReward, PlayerAccount } from './account';
 import type { MapId } from './types';
 import type { WeaponId } from './weapons/config';
 
@@ -19,6 +20,8 @@ export interface RoomPlayerInfo {
   team: 0 | 1;
   score: number;
   deaths?: number;
+  level?: number;
+  provider?: 'ghost' | 'google';
   alive: boolean;
   hp: number;
   rematchReady: boolean;
@@ -128,6 +131,9 @@ export type ServerMsg =
     }
   | { type: 'opp_hp'; slot: number; hp: number }
   | { type: 'opponent_left'; message: string }
+  | { type: 'auth_ok'; account: PlayerAccount }
+  | { type: 'auth_error' }
+  | { type: 'match_reward'; reward: MatchReward; account: PlayerAccount }
   | { type: 'error'; message: string; code?: string; roomCode?: string }
   | { type: 'pong'; t: number };
 
@@ -139,9 +145,17 @@ export class NetClient {
   public roomCode: string | null = null;
   public slot = 0;
   public hostSlot = 0;
+  public authToken: string | null = null;
 
   public onMessage?: (msg: ServerMsg) => void;
   public onStatusChange?: (connected: boolean, info?: string) => void;
+
+  public setAuthToken(token: string | null): void {
+    this.authToken = token;
+    if (this.connected && token) {
+      this.send({ type: 'auth', token });
+    }
+  }
 
   public connect(): Promise<void> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -166,6 +180,9 @@ export class NetClient {
       ws.onopen = () => {
         window.clearTimeout(failTimeout);
         this.connected = true;
+        if (this.authToken) {
+          this.send({ type: 'auth', token: this.authToken });
+        }
         this.onStatusChange?.(true);
         this.startPing();
         resolve();

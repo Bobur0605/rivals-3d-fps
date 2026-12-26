@@ -227,6 +227,17 @@ export class WeaponManager {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (e.code.startsWith('Digit')) {
         const slot = Number(e.code.slice(5));
         if (slot >= 1 && slot <= this.loadout.length) {

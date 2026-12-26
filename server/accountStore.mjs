@@ -1,0 +1,535 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { computeLevelState } from './progression.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DATA_DIR = path.resolve(__dirname, 'data');
+const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts.json');
+const SECRET_FILE = path.join(DATA_DIR, '.session_secret');
+
+export function sanitizeDisplayName(raw, fallbackPrefix = 'Ghost') {
+  const cleaned = String(raw || '')
+    .replace(/[\u0000-\u001f\u007f<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 16);
+  if (cleaned.length >= 2) return cleaned;
+  const suffix = String(crypto.randomInt(1000, 9999));
+  return `${fallbackPrefix}_${suffix}`;
+}
+
+export function validateEditableName(raw) {
+  const cleaned = String(raw || '')
+    .replace(/[\u0000-\u001f\u007f<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length < 2) {
+    return { ok: false, error: "Ism kamida 2 ta belgidan iborat bo'lishi kerak" };
+  }
+  if (cleaned.length > 16) {
+    return { ok: false, error: "Ism ko'pi bilan 16 ta belgidan iborat bo'lishi kerak" };
+  }
+  return { ok: true, name: cleaned };
+}
+
+function resolveSessionSecret() {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  if (process.env.DATABASE_URL) {
+    return crypto
+      .createHash('sha256')
+      .update(`rivals-3d-session:${process.env.DATABASE_URL}`)
+      .digest('hex');
+  }
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (fs.existsSync(SECRET_FILE)) {
+    const existing = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+    if (existing.length >= 32) return existing;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(SECRET_FILE, generated, { mode: 0o600 });
+  return generated;
+}
+
+export function serializeAccount(record) {
+  const lvl = computeLevelState(record.totalXp);
+  return {
+    id: record.id,
+    provider: record.provider === 'google' ? 'google' : 'ghost',
+    name: record.name,
+    email: record.email || null,
+    avatarUrl: record.avatarUrl || null,
+    level: lvl.level,
+    totalXp: lvl.totalXp,
+    xpInLevel: lvl.xpInLevel,
+    xpForNextLevel: lvl.xpForNextLevel,
+    progressPct: lvl.progressPct,
+    coins: Math.max(0, Math.floor(Number(record.coins) || 0)),
+    stats: {
+      matchesPlayed: Math.max(0, Math.floor(Number(record.matchesPlayed) || 0)),
+      wins: Math.max(0, Math.floor(Number(record.wins) || 0)),
+      kills: Math.max(0, Math.floor(Number(record.kills) || 0)),
+      headshots: Math.max(0, Math.floor(Number(record.headshots) || 0)),
+    },
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+export class AccountStore {
+  constructor() {
+    this.mode = 'json';
+    this.pool = null;
+    this.accounts = new Map();
+    this.googleIndex = new Map();
+    this.lastBotRewardAt = new Map();
+    this.sessionSecret = resolveSessionSecret();
+  }
+
+  async init() {
+    if (process.env.DATABASE_URL) {
+      try {
+        const pgModule = await import('pg');
+        const Pool = pgModule.Pool || pgModule.default?.Pool;
+        if (!Pool) throw new Error('pg Pool export topilmadi');
+        const useSsl =
+          process.env.PGSSLMODE === 'disable'
+            ? false
+            : !/localhost|127\.0\.0\.1/i.test(process.env.DATABASE_URL)
+              ? { rejectUnauthorized: false }
+              : false;
+        this.pool = new Pool({
+          connectionString: process.env.DATABASE_URL,
+          ssl: useSsl,
+          max: 10,
+        });
+        await this.pool.query(`
+          CREATE TABLE IF NOT EXISTS accounts (
+            id TEXT PRIMARY KEY,
+            provider TEXT NOT NULL DEFAULT 'ghost',
+            google_sub TEXT UNIQUE,
+            email TEXT,
+            avatar_url TEXT,
+            name TEXT NOT NULL,
+            total_xp INTEGER NOT NULL DEFAULT 0,
+            coins INTEGER NOT NULL DEFAULT 0,
+            matches_played INTEGER NOT NULL DEFAULT 0,
+            wins INTEGER NOT NULL DEFAULT 0,
+            kills INTEGER NOT NULL DEFAULT 0,
+            headshots INTEGER NOT NULL DEFAULT 0,
+            token_version INTEGER NOT NULL DEFAULT 1,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+        `);
+        this.mode = 'postgres';
+        console.log('[RIVALS] Account storage: PostgreSQL');
+        return;
+      } catch (err) {
+        console.warn('[RIVALS] PostgreSQL ulanmadi, JSON saqlashga o‘tilmoqda:', err.message);
+        this.pool = null;
+      }
+    }
+
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(ACCOUNTS_FILE)) {
+      try {
+        const raw = fs.readFileSync(ACCOUNTS_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        const list = Array.isArray(parsed.accounts) ? parsed.accounts : [];
+        for (const acc of list) {
+          if (acc && acc.id) {
+            this.accounts.set(acc.id, acc);
+            if (acc.googleSub) this.googleIndex.set(acc.googleSub, acc.id);
+          }
+        }
+      } catch (err) {
+        console.warn('[RIVALS] accounts.json o‘qishda xato, yangi baza yaratiladi:', err.message);
+      }
+    }
+    this.mode = 'json';
+    console.log(`[RIVALS] Account storage: JSON (${ACCOUNTS_FILE})`);
+  }
+
+  saveJson() {
+    if (this.mode !== 'json') return;
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpFile = `${ACCOUNTS_FILE}.tmp`;
+    const payload = JSON.stringify({ accounts: Array.from(this.accounts.values()) }, null, 2);
+    fs.writeFileSync(tmpFile, payload, 'utf8');
+    fs.renameSync(tmpFile, ACCOUNTS_FILE);
+  }
+
+  rowToRecord(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      provider: row.provider,
+      googleSub: row.google_sub,
+      email: row.email,
+      avatarUrl: row.avatar_url,
+      name: row.name,
+      totalXp: Number(row.total_xp) || 0,
+      coins: Number(row.coins) || 0,
+      matchesPlayed: Number(row.matches_played) || 0,
+      wins: Number(row.wins) || 0,
+      kills: Number(row.kills) || 0,
+      headshots: Number(row.headshots) || 0,
+      tokenVersion: Number(row.token_version) || 1,
+      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+      updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
+    };
+  }
+
+  createSessionToken(record) {
+    const payload = Buffer.from(
+      JSON.stringify({ id: record.id, v: record.tokenVersion || 1 }),
+      'utf8'
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.sessionSecret)
+      .update(payload)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  verifySessionToken(token) {
+    if (typeof token !== 'string' || !token.includes('.')) return null;
+    const [payload, sig] = token.trim().split('.');
+    if (!payload || !sig) return null;
+    const expected = crypto
+      .createHmac('sha256', this.sessionSecret)
+      .update(payload)
+      .digest('base64url');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      if (!parsed || typeof parsed.id !== 'string') return null;
+      return { id: parsed.id, version: Number(parsed.v) || 1 };
+    } catch {
+      return null;
+    }
+  }
+
+  async getById(id) {
+    if (!id) return null;
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query('SELECT * FROM accounts WHERE id = $1', [id]);
+      return this.rowToRecord(res.rows[0]);
+    }
+    return this.accounts.get(id) || null;
+  }
+
+  async getByGoogleSub(sub) {
+    if (!sub) return null;
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query('SELECT * FROM accounts WHERE google_sub = $1', [sub]);
+      return this.rowToRecord(res.rows[0]);
+    }
+    const id = this.googleIndex.get(sub);
+    return id ? this.accounts.get(id) || null : null;
+  }
+
+  async getByToken(token) {
+    const parsed = this.verifySessionToken(token);
+    if (!parsed) return null;
+    const record = await this.getById(parsed.id);
+    if (!record) return null;
+    if ((record.tokenVersion || 1) !== parsed.version) return null;
+    return record;
+  }
+
+  async createGhostAccount(rawName) {
+    const now = new Date().toISOString();
+    const record = {
+      id: `acc_${crypto.randomUUID().replace(/-/g, '')}`,
+      provider: 'ghost',
+      googleSub: null,
+      email: null,
+      avatarUrl: null,
+      name: sanitizeDisplayName(rawName, 'Ghost'),
+      totalXp: 0,
+      coins: 0,
+      matchesPlayed: 0,
+      wins: 0,
+      kills: 0,
+      headshots: 0,
+      tokenVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (this.mode === 'postgres') {
+      await this.pool.query(
+        `INSERT INTO accounts (
+          id, provider, google_sub, email, avatar_url, name,
+          total_xp, coins, matches_played, wins, kills, headshots, token_version, created_at, updated_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        [
+          record.id,
+          record.provider,
+          record.googleSub,
+          record.email,
+          record.avatarUrl,
+          record.name,
+          record.totalXp,
+          record.coins,
+          record.matchesPlayed,
+          record.wins,
+          record.kills,
+          record.headshots,
+          record.tokenVersion,
+          record.createdAt,
+          record.updatedAt,
+        ]
+      );
+    } else {
+      this.accounts.set(record.id, record);
+      this.saveJson();
+    }
+
+    return {
+      token: this.createSessionToken(record),
+      account: serializeAccount(record),
+    };
+  }
+
+  async loginOrLinkGoogle(googleUser, currentGhostAccount = null, linkOnly = false) {
+    const existingGoogle = await this.getByGoogleSub(googleUser.sub);
+    const now = new Date().toISOString();
+
+    if (existingGoogle) {
+      if (linkOnly && currentGhostAccount && existingGoogle.id !== currentGhostAccount.id) {
+        const err = new Error(
+          "Bu Google akkaunt allaqachon boshqa profilga ulangan. Kirish oynasidan to'g'ridan-to'g'ri Google bilan kiring."
+        );
+        err.statusCode = 409;
+        throw err;
+      }
+
+      // Refresh avatar/email if changed on Google
+      existingGoogle.email = googleUser.email || existingGoogle.email;
+      existingGoogle.avatarUrl = googleUser.picture || existingGoogle.avatarUrl;
+      existingGoogle.updatedAt = now;
+
+      if (this.mode === 'postgres') {
+        await this.pool.query(
+          'UPDATE accounts SET email = $1, avatar_url = $2, updated_at = $3 WHERE id = $4',
+          [existingGoogle.email, existingGoogle.avatarUrl, now, existingGoogle.id]
+        );
+      } else {
+        this.accounts.set(existingGoogle.id, existingGoogle);
+        this.saveJson();
+      }
+
+      return {
+        token: this.createSessionToken(existingGoogle),
+        account: serializeAccount(existingGoogle),
+        upgraded: false,
+      };
+    }
+
+    // Upgrade existing Ghost account in-place, preserving 100% of Level, XP, Coins & stats!
+    if (currentGhostAccount && currentGhostAccount.provider === 'ghost') {
+      const keepName =
+        currentGhostAccount.name && !currentGhostAccount.name.startsWith('Ghost_')
+          ? currentGhostAccount.name
+          : sanitizeDisplayName(googleUser.name, 'Player');
+
+      currentGhostAccount.provider = 'google';
+      currentGhostAccount.googleSub = googleUser.sub;
+      currentGhostAccount.email = googleUser.email;
+      currentGhostAccount.avatarUrl = googleUser.picture;
+      currentGhostAccount.name = keepName;
+      currentGhostAccount.updatedAt = now;
+
+      if (this.mode === 'postgres') {
+        await this.pool.query(
+          `UPDATE accounts
+           SET provider = 'google', google_sub = $1, email = $2, avatar_url = $3, name = $4, updated_at = $5
+           WHERE id = $6`,
+          [
+            currentGhostAccount.googleSub,
+            currentGhostAccount.email,
+            currentGhostAccount.avatarUrl,
+            currentGhostAccount.name,
+            now,
+            currentGhostAccount.id,
+          ]
+        );
+      } else {
+        this.accounts.set(currentGhostAccount.id, currentGhostAccount);
+        this.googleIndex.set(googleUser.sub, currentGhostAccount.id);
+        this.saveJson();
+      }
+
+      return {
+        token: this.createSessionToken(currentGhostAccount),
+        account: serializeAccount(currentGhostAccount),
+        upgraded: true,
+      };
+    }
+
+    // Create brand-new Google account
+    const record = {
+      id: `acc_${crypto.randomUUID().replace(/-/g, '')}`,
+      provider: 'google',
+      googleSub: googleUser.sub,
+      email: googleUser.email,
+      avatarUrl: googleUser.picture,
+      name: sanitizeDisplayName(googleUser.name, 'Player'),
+      totalXp: 0,
+      coins: 0,
+      matchesPlayed: 0,
+      wins: 0,
+      kills: 0,
+      headshots: 0,
+      tokenVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (this.mode === 'postgres') {
+      await this.pool.query(
+        `INSERT INTO accounts (
+          id, provider, google_sub, email, avatar_url, name,
+          total_xp, coins, matches_played, wins, kills, headshots, token_version, created_at, updated_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        [
+          record.id,
+          record.provider,
+          record.googleSub,
+          record.email,
+          record.avatarUrl,
+          record.name,
+          record.totalXp,
+          record.coins,
+          record.matchesPlayed,
+          record.wins,
+          record.kills,
+          record.headshots,
+          record.tokenVersion,
+          record.createdAt,
+          record.updatedAt,
+        ]
+      );
+    } else {
+      this.accounts.set(record.id, record);
+      this.googleIndex.set(record.googleSub, record.id);
+      this.saveJson();
+    }
+
+    return {
+      token: this.createSessionToken(record),
+      account: serializeAccount(record),
+      upgraded: false,
+    };
+  }
+
+  async updateName(id, rawName) {
+    const check = validateEditableName(rawName);
+    if (!check.ok) {
+      const err = new Error(check.error);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const record = await this.getById(id);
+    if (!record) {
+      const err = new Error('Akkaunt topilmadi');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    record.name = check.name;
+    record.updatedAt = now;
+
+    if (this.mode === 'postgres') {
+      await this.pool.query('UPDATE accounts SET name = $1, updated_at = $2 WHERE id = $3', [
+        record.name,
+        now,
+        record.id,
+      ]);
+    } else {
+      this.accounts.set(record.id, record);
+      this.saveJson();
+    }
+
+    return serializeAccount(record);
+  }
+
+  checkBotRewardRateLimit(accountId) {
+    const now = Date.now();
+    const last = this.lastBotRewardAt.get(accountId) || 0;
+    if (now - last < 8000) {
+      return false;
+    }
+    this.lastBotRewardAt.set(accountId, now);
+    return true;
+  }
+
+  async applyMatchReward(id, rewardInput) {
+    const record = await this.getById(id);
+    if (!record) return null;
+
+    const before = computeLevelState(record.totalXp);
+    const xpGained = Math.max(0, Math.floor(Number(rewardInput.xpGained) || 0));
+    const coinsGained = Math.max(0, Math.floor(Number(rewardInput.coinsGained) || 0));
+    const kills = Math.max(0, Math.floor(Number(rewardInput.kills) || 0));
+    const headshots = Math.max(0, Math.floor(Number(rewardInput.headshots) || 0));
+    const winInc = rewardInput.won ? 1 : 0;
+    const now = new Date().toISOString();
+
+    let updatedRecord;
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query(
+        `UPDATE accounts
+         SET total_xp = total_xp + $1,
+             coins = coins + $2,
+             matches_played = matches_played + 1,
+             wins = wins + $3,
+             kills = kills + $4,
+             headshots = headshots + $5,
+             updated_at = $6
+         WHERE id = $7
+         RETURNING *`,
+        [xpGained, coinsGained, winInc, kills, headshots, now, id]
+      );
+      updatedRecord = this.rowToRecord(res.rows[0]);
+    } else {
+      record.totalXp += xpGained;
+      record.coins += coinsGained;
+      record.matchesPlayed += 1;
+      record.wins += winInc;
+      record.kills += kills;
+      record.headshots += headshots;
+      record.updatedAt = now;
+      this.accounts.set(record.id, record);
+      this.saveJson();
+      updatedRecord = record;
+    }
+
+    const serialized = serializeAccount(updatedRecord);
+    return {
+      account: serialized,
+      reward: {
+        source: rewardInput.source || 'bot',
+        xpGained,
+        coinsGained,
+        kills,
+        headshots,
+        won: Boolean(rewardInput.won),
+        oldLevel: before.level,
+        newLevel: serialized.level,
+        leveledUp: serialized.level > before.level,
+      },
+    };
+  }
+}

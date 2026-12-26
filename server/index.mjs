@@ -3,12 +3,44 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { AccountStore, serializeAccount } from './accountStore.mjs';
+import { verifyGoogleIdToken } from './googleAuth.mjs';
+import { calculateBotMatchReward, calculateOnlineMatchReward } from './progression.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
 const DIST_DIR = path.resolve(__dirname, '../dist');
 
+function loadDotEnv() {
+  const envPath = path.join(ROOT_DIR, '.env');
+  if (!fs.existsSync(envPath)) return;
+  try {
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (!(key in process.env)) {
+        process.env[key] = val;
+      }
+    }
+  } catch {
+    // Ignore malformed .env
+  }
+}
+
+loadDotEnv();
+
 const PORT = Number(process.env.PORT || 3001);
+const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+const accountStore = new AccountStore();
 const ONLINE_TARGET_ROUNDS = 10;
 const MAX_HP = 100;
 const MAX_PER_TEAM = 3;
@@ -34,13 +66,168 @@ const MIME_TYPES = {
   '.wasm': 'application/wasm',
 };
 
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function readJsonBody(req, maxBytes = 16384) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(Object.assign(new Error('So‘rov hajmi juda katta'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(Object.assign(new Error('JSON formati noto‘g‘ri'), { statusCode: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function extractBearerToken(req) {
+  const auth = String(req.headers.authorization || '');
+  if (!auth.toLowerCase().startsWith('bearer ')) return '';
+  return auth.slice(7).trim();
+}
+
+async function handleApiRequest(req, res, rawUrl) {
+  const method = (req.method || 'GET').toUpperCase();
+
+  try {
+    if (method === 'GET' && rawUrl === '/api/auth/config') {
+      sendJson(res, 200, {
+        googleEnabled: Boolean(GOOGLE_CLIENT_ID),
+        googleClientId: GOOGLE_CLIENT_ID,
+        storage: accountStore.mode,
+      });
+      return;
+    }
+
+    if (method === 'POST' && rawUrl === '/api/auth/ghost') {
+      const body = await readJsonBody(req);
+      const created = await accountStore.createGhostAccount(body?.name);
+      sendJson(res, 201, created);
+      return;
+    }
+
+    if (method === 'POST' && rawUrl === '/api/auth/google') {
+      const body = await readJsonBody(req);
+      const credential = typeof body?.credential === 'string' ? body.credential : '';
+      if (!credential) {
+        sendJson(res, 400, { error: 'Google token topilmadi' });
+        return;
+      }
+      let googleUser;
+      try {
+        googleUser = await verifyGoogleIdToken(credential, GOOGLE_CLIENT_ID);
+      } catch (err) {
+        sendJson(res, 401, { error: err.message || 'Google tasdiqlashda xatolik' });
+        return;
+      }
+
+      const bearer = extractBearerToken(req);
+      const currentAcc = bearer ? await accountStore.getByToken(bearer) : null;
+      const linkOnly = Boolean(body?.linkCurrent);
+      const result = await accountStore.loginOrLinkGoogle(googleUser, currentAcc, linkOnly);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (method === 'GET' && rawUrl === '/api/account/me') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Akkaunt sessiyasi topilmadi' });
+        return;
+      }
+      sendJson(res, 200, { account: serializeAccount(record) });
+      return;
+    }
+
+    if ((method === 'PATCH' || method === 'POST') && rawUrl === '/api/account/profile') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Avval akkauntga kiring' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const account = await accountStore.updateName(record.id, body?.name);
+      sendJson(res, 200, { account });
+      return;
+    }
+
+    if (method === 'POST' && rawUrl === '/api/rewards/bot-match') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Avval akkauntga kiring' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const playerScore = Math.floor(Number(body?.playerScore) || 0);
+      const botScore = Math.floor(Number(body?.botScore) || 0);
+      if (playerScore < 5 && botScore < 5) {
+        sendJson(res, 400, { error: "Faqat tugallangan VS Bot match uchun mukofot beriladi" });
+        return;
+      }
+      if (!accountStore.checkBotRewardRateLimit(record.id)) {
+        sendJson(res, 429, { error: 'Mukofot juda tez so‘raldi, biroz kuting' });
+        return;
+      }
+      const calc = calculateBotMatchReward({
+        difficulty: body?.difficulty,
+        playerScore,
+        botScore,
+        headshots: body?.headshots,
+        won: body?.won,
+      });
+      const result = await accountStore.applyMatchReward(record.id, calc);
+      if (!result) {
+        sendJson(res, 404, { error: 'Akkaunt topilmadi' });
+        return;
+      }
+      sendJson(res, 200, result);
+      return;
+    }
+
+    sendJson(res, 404, { error: 'API endpoint topilmadi' });
+  } catch (err) {
+    const code = Number(err?.statusCode) || 500;
+    sendJson(res, code, { error: err?.message || 'Server xatosi' });
+  }
+}
+
 const httpServer = http.createServer((req, res) => {
   const rawUrl = (req.url || '/').split('?')[0];
 
   // Health check endpoint for hosting providers (Render / Railway)
   if (rawUrl === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+    sendJson(res, 200, { ok: true, rooms: rooms.size, storage: accountStore.mode });
+    return;
+  }
+
+  // Account & progression JSON API
+  if (rawUrl.startsWith('/api/')) {
+    void handleApiRequest(req, res, rawUrl);
     return;
   }
 
@@ -137,6 +324,8 @@ function serializePlayers(room) {
     team: p.team,
     score: p.score,
     deaths: p.deaths || 0,
+    level: p.level || 1,
+    provider: p.provider || 'ghost',
     alive: p.alive,
     hp: p.hp,
     rematchReady: p.rematchReady,
@@ -280,7 +469,9 @@ function checkRoundEnd(room, lastKillerSlot, lastVictimSlot, weapon, headshot) {
   });
   broadcastRoomList();
 
-  if (!matchOver) {
+  if (matchOver) {
+    void awardOnlineMatchRewards(room, winnerTeam);
+  } else {
     const delayMs = 2800;
     room.nextRoundTimer = setTimeout(() => {
       if (teamCount(room, 0) >= 1 && teamCount(room, 1) >= 1) {
@@ -292,6 +483,38 @@ function checkRoundEnd(room, lastKillerSlot, lastVictimSlot, weapon, headshot) {
         broadcastRoomList();
       }
     }, delayMs);
+  }
+}
+
+async function awardOnlineMatchRewards(room, winnerTeam) {
+  const participants = activePlayers(room);
+  let anyUpdated = false;
+  for (const p of participants) {
+    if (!p.accountId) continue;
+    try {
+      const calc = calculateOnlineMatchReward({
+        kills: p.score || 0,
+        headshots: p.headshots || 0,
+        teamRoundsWon: room.teamScores[p.team] || 0,
+        won: p.team === winnerTeam,
+      });
+      const result = await accountStore.applyMatchReward(p.accountId, calc);
+      if (result) {
+        p.level = result.account.level;
+        if (p.ws) p.ws.accountLevel = result.account.level;
+        send(p.ws, {
+          type: 'match_reward',
+          reward: result.reward,
+          account: result.account,
+        });
+        anyUpdated = true;
+      }
+    } catch (err) {
+      console.error('[RIVALS] Online reward save error:', err);
+    }
+  }
+  if (anyUpdated) {
+    broadcastRoomUpdate(room);
   }
 }
 
@@ -345,9 +568,9 @@ function joinRoom(ws, room, name) {
   }
   const team = c0 <= c1 ? 0 : 1;
 
-  const cleanName = String(name || `O'YINCHI ${slot + 1}`)
+  const cleanName = String(name || ws.accountName || `O'YINCHI ${slot + 1}`)
     .trim()
-    .slice(0, 14) || `O'YINCHI ${slot + 1}`;
+    .slice(0, 16) || `O'YINCHI ${slot + 1}`;
 
   const joinAlive = room.phase === 'waiting' || room.phase === 'match_end';
   ws.roomCode = room.code;
@@ -357,10 +580,14 @@ function joinRoom(ws, room, name) {
     slot,
     team,
     name: cleanName,
+    accountId: ws.accountId || null,
+    level: ws.accountLevel || 1,
+    provider: ws.accountProvider || 'ghost',
     hp: joinAlive ? MAX_HP : 0,
     alive: joinAlive,
     score: 0,
     deaths: 0,
+    headshots: 0,
     rematchReady: false,
   };
 
@@ -388,8 +615,48 @@ function joinRoom(ws, room, name) {
 wss.on('connection', (ws) => {
   ws.roomCode = null;
   ws.slot = -1;
+  ws.accountId = null;
+  ws.accountName = null;
+  ws.accountLevel = 1;
+  ws.accountProvider = 'ghost';
+  ws.authPromise = Promise.resolve();
   // Send live room list immediately on connect
   send(ws, { type: 'room_list', rooms: serializeRoomList() });
+
+  const authenticateSocket = (token) => {
+    const clean = typeof token === 'string' ? token.trim() : '';
+    const p = accountStore
+      .getByToken(clean)
+      .then((record) => {
+        if (!record) {
+          ws.accountId = null;
+          ws.accountName = null;
+          ws.accountLevel = 1;
+          ws.accountProvider = 'ghost';
+          return null;
+        }
+        const acc = serializeAccount(record);
+        ws.accountId = acc.id;
+        ws.accountName = acc.name;
+        ws.accountLevel = acc.level;
+        ws.accountProvider = acc.provider;
+        if (ws.roomCode) {
+          const room = rooms.get(ws.roomCode);
+          const pl = room?.players?.[ws.slot];
+          if (pl) {
+            pl.accountId = acc.id;
+            pl.name = acc.name;
+            pl.level = acc.level;
+            pl.provider = acc.provider;
+            broadcastRoomUpdate(room);
+          }
+        }
+        return acc;
+      })
+      .catch(() => null);
+    ws.authPromise = p;
+    return p;
+  };
 
   ws.on('message', (raw) => {
     let msg;
@@ -401,6 +668,14 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'ping') {
       send(ws, { type: 'pong', t: msg.t });
+      return;
+    }
+
+    if (msg.type === 'auth') {
+      void authenticateSocket(msg.token).then((acc) => {
+        if (acc) send(ws, { type: 'auth_ok', account: acc });
+        else send(ws, { type: 'auth_error' });
+      });
       return;
     }
 
@@ -417,69 +692,15 @@ wss.on('connection', (ws) => {
         return;
       }
 
-      removeFromRoom(ws);
-      const code = generateCode();
-      const room = {
-        code,
-        mapId: cleanMapId(msg.mapId),
-        password: pw,
-        hostSlot: 0,
-        teamScores: [0, 0],
-        players: new Array(MAX_PLAYERS).fill(null),
-        round: 1,
-        phase: 'waiting',
-        countdownTimer: null,
-        nextRoundTimer: null,
-      };
-      rooms.set(code, room);
-      joinRoom(ws, room, msg.name);
-      return;
-    }
-
-    if (msg.type === 'join_room') {
-      const code = String(msg.code || '').trim().toUpperCase();
-      const room = rooms.get(code);
-      if (!room) {
-        send(ws, { type: 'error', message: `Xona topilmadi: ${code}` });
-        return;
-      }
-      if (activePlayers(room).length >= MAX_PLAYERS) {
-        send(ws, { type: 'error', message: `Bu xona to'lgan! (${MAX_PLAYERS}/${MAX_PLAYERS})` });
-        return;
-      }
-      if (room.password) {
-        const entered = cleanPassword(msg.password);
-        if (entered !== room.password) {
-          send(ws, {
-            type: 'error',
-            code: 'BAD_PASSWORD',
-            roomCode: room.code,
-            message: entered ? "Parol noto'g'ri!" : 'Bu xona parollangan. Parolni kiriting!',
-          });
-          return;
-        }
-      }
-      removeFromRoom(ws);
-      joinRoom(ws, room, msg.name);
-      return;
-    }
-
-    if (msg.type === 'quick_match') {
-      removeFromRoom(ws);
-      let openRoom = null;
-      for (const r of rooms.values()) {
-        const count = activePlayers(r).length;
-        if (!r.password && count < MAX_PLAYERS && r.phase === 'waiting') {
-          openRoom = r;
-          break;
-        }
-      }
-      if (!openRoom) {
+      const ready = typeof msg.token === 'string' && msg.token ? authenticateSocket(msg.token) : ws.authPromise;
+      void Promise.resolve(ready).then(() => {
+        if (ws.readyState !== 1) return;
+        removeFromRoom(ws);
         const code = generateCode();
-        openRoom = {
+        const room = {
           code,
           mapId: cleanMapId(msg.mapId),
-          password: '',
+          password: pw,
           hostSlot: 0,
           teamScores: [0, 0],
           players: new Array(MAX_PLAYERS).fill(null),
@@ -488,9 +709,75 @@ wss.on('connection', (ws) => {
           countdownTimer: null,
           nextRoundTimer: null,
         };
-        rooms.set(code, openRoom);
-      }
-      joinRoom(ws, openRoom, msg.name);
+        rooms.set(code, room);
+        joinRoom(ws, room, msg.name);
+      });
+      return;
+    }
+
+    if (msg.type === 'join_room') {
+      const code = String(msg.code || '').trim().toUpperCase();
+      const ready = typeof msg.token === 'string' && msg.token ? authenticateSocket(msg.token) : ws.authPromise;
+      void Promise.resolve(ready).then(() => {
+        if (ws.readyState !== 1) return;
+        const room = rooms.get(code);
+        if (!room) {
+          send(ws, { type: 'error', message: `Xona topilmadi: ${code}` });
+          return;
+        }
+        if (activePlayers(room).length >= MAX_PLAYERS) {
+          send(ws, { type: 'error', message: `Bu xona to'lgan! (${MAX_PLAYERS}/${MAX_PLAYERS})` });
+          return;
+        }
+        if (room.password) {
+          const entered = cleanPassword(msg.password);
+          if (entered !== room.password) {
+            send(ws, {
+              type: 'error',
+              code: 'BAD_PASSWORD',
+              roomCode: room.code,
+              message: entered ? "Parol noto'g'ri!" : 'Bu xona parollangan. Parolni kiriting!',
+            });
+            return;
+          }
+        }
+        removeFromRoom(ws);
+        joinRoom(ws, room, msg.name);
+      });
+      return;
+    }
+
+    if (msg.type === 'quick_match') {
+      const ready = typeof msg.token === 'string' && msg.token ? authenticateSocket(msg.token) : ws.authPromise;
+      void Promise.resolve(ready).then(() => {
+        if (ws.readyState !== 1) return;
+        removeFromRoom(ws);
+        let openRoom = null;
+        for (const r of rooms.values()) {
+          const count = activePlayers(r).length;
+          if (!r.password && count < MAX_PLAYERS && r.phase === 'waiting') {
+            openRoom = r;
+            break;
+          }
+        }
+        if (!openRoom) {
+          const code = generateCode();
+          openRoom = {
+            code,
+            mapId: cleanMapId(msg.mapId),
+            password: '',
+            hostSlot: 0,
+            teamScores: [0, 0],
+            players: new Array(MAX_PLAYERS).fill(null),
+            round: 1,
+            phase: 'waiting',
+            countdownTimer: null,
+            nextRoundTimer: null,
+          };
+          rooms.set(code, openRoom);
+        }
+        joinRoom(ws, openRoom, msg.name);
+      });
       return;
     }
 
@@ -541,6 +828,7 @@ wss.on('connection', (ws) => {
         if (p) {
           p.score = 0;
           p.deaths = 0;
+          p.headshots = 0;
         }
       }
       startRound(room);
@@ -611,6 +899,9 @@ wss.on('connection', (ws) => {
       if (dmg <= 0) return;
 
       victim.hp = Math.max(0, victim.hp - dmg);
+      if (msg.headshot) {
+        attacker.headshots = (attacker.headshots || 0) + 1;
+      }
       const killed = victim.hp <= 0;
       if (killed) {
         attacker.score += 1;
@@ -687,6 +978,7 @@ wss.on('connection', (ws) => {
         for (const p of players) {
           p.score = 0;
           p.deaths = 0;
+          p.headshots = 0;
         }
         startRound(room);
       } else {
@@ -719,6 +1011,16 @@ const heartbeat = setInterval(() => {
 
 wss.on('close', () => clearInterval(heartbeat));
 
-httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`[RIVALS] Server running on http://0.0.0.0:${PORT} (WS at /ws)`);
+async function startServer() {
+  await accountStore.init();
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `[RIVALS] Server running on http://0.0.0.0:${PORT} (WS at /ws, Google Auth: ${GOOGLE_CLIENT_ID ? 'ON' : 'NOT CONFIGURED'})`
+    );
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[RIVALS] Fatal server startup error:', err);
+  process.exit(1);
 });

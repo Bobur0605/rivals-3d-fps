@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AccountManager, type MatchReward, type PlayerAccount } from './account';
 import { buildMap, isValidMapId, MAP_NAMES } from './maps';
 import { SoundEngine } from './audio';
 import { RivalBot } from './bot';
@@ -111,6 +112,55 @@ export interface GameHudRefs {
   lobbyBtn: HTMLButtonElement;
   fpsCounter: HTMLElement;
   perfDiag: HTMLElement;
+  accountBar: HTMLButtonElement;
+  accBarAvatar: HTMLElement;
+  accBarName: HTMLElement;
+  accBarBadge: HTMLElement;
+  accBarLevel: HTMLElement;
+  accBarXpFill: HTMLElement;
+  accBarCoins: HTMLElement;
+  matchRewardCard: HTMLElement;
+  rewardLevelupBadge: HTMLElement;
+  rewardXpVal: HTMLElement;
+  rewardCoinsVal: HTMLElement;
+  rewardLevelText: HTMLElement;
+  rewardXpFill: HTMLElement;
+  authDialog: HTMLDialogElement;
+  authDialogClose: HTMLButtonElement;
+  ghostAuthForm: HTMLFormElement;
+  ghostNameInput: HTMLInputElement;
+  ghostSubmitBtn: HTMLButtonElement;
+  authGoogleSlot: HTMLElement;
+  authGoogleFallbackBtn: HTMLButtonElement;
+  authGoogleHint: HTMLElement;
+  authStatus: HTMLElement;
+  profileDialog: HTMLDialogElement;
+  profileDialogClose: HTMLButtonElement;
+  profAvatar: HTMLElement;
+  profName: HTMLElement;
+  profProviderBadge: HTMLElement;
+  profEmail: HTMLElement;
+  profLevel: HTMLElement;
+  profXpProgress: HTMLProgressElement;
+  profXpText: HTMLElement;
+  profCoins: HTMLElement;
+  profStatMatches: HTMLElement;
+  profStatWins: HTMLElement;
+  profStatKills: HTMLElement;
+  profStatHeadshots: HTMLElement;
+  profileNameForm: HTMLFormElement;
+  profileNameInput: HTMLInputElement;
+  profileNameSaveBtn: HTMLButtonElement;
+  profLinkGoogleBox: HTMLElement;
+  profGoogleLinkSlot: HTMLElement;
+  profGoogleLinkFallback: HTMLButtonElement;
+  profGoogleLinkHint: HTMLElement;
+  profileStatus: HTMLElement;
+  profSignoutConfirm: HTMLElement;
+  profSignoutConfirmNo: HTMLButtonElement;
+  profSignoutConfirmYes: HTMLButtonElement;
+  profSwitchBtn: HTMLButtonElement;
+  profSignoutBtn: HTMLButtonElement;
   resumeLandscape: HTMLElement;
   roundFade: HTMLElement;
   tabScoreboard: HTMLElement;
@@ -258,6 +308,9 @@ export class RivalsGame {
   private readonly spectateCamPos = new THREE.Vector3();
   private readonly spectateLookPos = new THREE.Vector3();
   private readonly net: NetClient;
+  private readonly accountManager = new AccountManager();
+  private lastMatchReward: MatchReward | null = null;
+  private botMatchRewardSent = false;
   private readonly weapons: WeaponManager;
   private readonly radar: MiniRadar;
   private readonly touch: TouchController;
@@ -453,6 +506,8 @@ export class RivalsGame {
     this.applyQualityTier(this.qualityTier);
 
     this.net = new NetClient();
+    this.net.setAuthToken(this.accountManager.token);
+    this.accountManager.onAccountChange = (acc) => this.handleAccountChanged(acc);
     this.net.onMessage = (msg) => this.handleServerMessage(msg);
     this.net.onStatusChange = (connected, info) => {
       if (!connected && this.gameMode === 'online') {
@@ -555,9 +610,11 @@ export class RivalsGame {
     this.applyLoadout();
     this.syncMapButtons();
     this.bindEvents();
+    this.renderAccountUI(this.accountManager.account);
     this.updateScoreboard();
     this.syncLobbyVisualMode();
     this.initMobileFullscreen();
+    void this.bootstrapAccount();
 
     this.lastTime = performance.now();
     this.loop(this.lastTime);
@@ -1289,11 +1346,19 @@ export class RivalsGame {
     });
 
     window.addEventListener('pointerdown', (e) => {
-      if (this.phase !== 'menu' || this.isLocked || document.body.classList.contains('lobby-drawer-open')) return;
+      if (
+        this.phase !== 'menu' ||
+        this.isLocked ||
+        document.body.classList.contains('lobby-drawer-open') ||
+        this.refs.authDialog.open ||
+        this.refs.profileDialog.open
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target?.closest(
-          'button, input, label, select, .mp-card, .mp-room-pill, .menu-nav, .game-mode-tabs, .field-group, .summary-bar, .settings-box, .loadout-box, .controls-grid, .panel.drawer-open'
+          'button, input, label, select, dialog, .account-bar, .mp-card, .mp-room-pill, .menu-nav, .game-mode-tabs, .field-group, .summary-bar, .settings-box, .loadout-box, .controls-grid, .panel.drawer-open'
         )
       ) {
         return;
@@ -1495,6 +1560,478 @@ export class RivalsGame {
       this.returnToLobby();
       this.refs.mpStatus.textContent = "Roomdan chiqdingiz — boshqa xonaga kiring yoki yangisini yarating!";
     });
+
+    this.bindAccountEvents();
+  }
+
+  private bindAccountEvents(): void {
+    // Open Profile or Auth dialog when clicking the lobby Account & Wallet bar
+    this.refs.accountBar.addEventListener('click', () => {
+      this.audio.unlock();
+      if (this.accountManager.account) {
+        this.openProfileDialog();
+      } else {
+        this.openAuthDialog(false);
+      }
+    });
+
+    this.refs.authDialogClose.addEventListener('click', () => {
+      if (this.accountManager.account) {
+        this.refs.authDialog.close('close');
+      }
+    });
+
+    this.refs.authDialog.addEventListener('cancel', (e) => {
+      if (!this.accountManager.account) {
+        e.preventDefault();
+        this.setAuthStatus("Davom etish uchun Ghost yoki Google akkaunt bilan kiring.", 'error');
+      }
+    });
+
+    this.refs.authDialog.addEventListener('close', () => {
+      this.refs.authDialog.returnValue = '';
+    });
+
+    this.refs.profileDialogClose.addEventListener('click', () => {
+      this.refs.profileDialog.close('close');
+    });
+
+    this.refs.profileDialog.addEventListener('close', () => {
+      this.refs.profileDialog.returnValue = '';
+      this.refs.profSignoutConfirm.classList.add('hidden');
+    });
+
+    // Progressive enhancement fallback for light-dismiss (<dialog closedby="any">) on Safari
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e: PointerEvent, dialog: HTMLDialogElement) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      const attachLightDismiss = (dialog: HTMLDialogElement, canDismiss: () => boolean) => {
+        let pressedOutside = false;
+        dialog.addEventListener('pointerdown', (e) => {
+          pressedOutside = canDismiss() && outside(e, dialog);
+        });
+        dialog.addEventListener('pointerup', (e) => {
+          if (pressedOutside && canDismiss() && outside(e, dialog)) {
+            dialog.close();
+          }
+          pressedOutside = false;
+        });
+      };
+      attachLightDismiss(this.refs.profileDialog, () => true);
+      attachLightDismiss(this.refs.authDialog, () => Boolean(this.accountManager.account));
+    }
+
+    // Ghost Account form validation (validate on blur/submit, clear on input)
+    const validateGhostName = (): boolean => {
+      const raw = this.refs.ghostNameInput.value.trim();
+      if (raw.length === 0 || (raw.length >= 2 && raw.length <= 16)) {
+        this.refs.ghostNameInput.setCustomValidity('');
+        this.refs.ghostNameInput.removeAttribute('aria-invalid');
+        return true;
+      }
+      const msg = "Ism bo'sh bo'lishi yoki 2–16 ta belgidan iborat bo'lishi kerak.";
+      this.refs.ghostNameInput.setCustomValidity(msg);
+      this.refs.ghostNameInput.setAttribute('aria-invalid', 'true');
+      return false;
+    };
+
+    this.refs.ghostNameInput.addEventListener('input', () => {
+      this.refs.ghostNameInput.setCustomValidity('');
+      this.refs.ghostNameInput.removeAttribute('aria-invalid');
+    });
+    this.refs.ghostNameInput.addEventListener('blur', () => {
+      if (this.refs.ghostNameInput.value.trim().length > 0) {
+        validateGhostName();
+      }
+    });
+
+    this.refs.ghostAuthForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!validateGhostName()) {
+        this.setAuthStatus(this.refs.ghostNameInput.validationMessage, 'error');
+        this.refs.ghostNameInput.focus();
+        return;
+      }
+      void this.handleGhostSubmit();
+    });
+
+    this.refs.authGoogleFallbackBtn.addEventListener('click', () => {
+      this.setAuthStatus(
+        "Google kirishni yoqish uchun serverda GOOGLE_CLIENT_ID muhit o'zgaruvchisini kiriting (.env.example ga qarang).",
+        'error'
+      );
+    });
+
+    this.refs.profGoogleLinkFallback.addEventListener('click', () => {
+      this.setProfileStatus(
+        "Google'ga ulash uchun serverda GOOGLE_CLIENT_ID sozlanishi kerak (.env.example ga qarang).",
+        'error'
+      );
+    });
+
+    // Profile nickname form validation
+    const validateProfileName = (): boolean => {
+      const raw = this.refs.profileNameInput.value.trim();
+      if (raw.length >= 2 && raw.length <= 16) {
+        this.refs.profileNameInput.setCustomValidity('');
+        this.refs.profileNameInput.removeAttribute('aria-invalid');
+        return true;
+      }
+      const msg = "Ism 2 dan 16 tagacha belgidan iborat bo'lishi kerak.";
+      this.refs.profileNameInput.setCustomValidity(msg);
+      this.refs.profileNameInput.setAttribute('aria-invalid', 'true');
+      return false;
+    };
+
+    this.refs.profileNameInput.addEventListener('input', () => {
+      this.refs.profileNameInput.setCustomValidity('');
+      this.refs.profileNameInput.removeAttribute('aria-invalid');
+    });
+    this.refs.profileNameInput.addEventListener('blur', () => {
+      validateProfileName();
+    });
+
+    this.refs.profileNameForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!validateProfileName()) {
+        this.setProfileStatus(this.refs.profileNameInput.validationMessage, 'error');
+        this.refs.profileNameInput.focus();
+        return;
+      }
+      void this.handleProfileRename();
+    });
+
+    this.refs.profSwitchBtn.addEventListener('click', () => {
+      this.refs.profileDialog.close('switch');
+      this.openAuthDialog(true);
+    });
+
+    this.refs.profSignoutBtn.addEventListener('click', () => {
+      const acc = this.accountManager.account;
+      if (acc && acc.provider === 'ghost') {
+        this.refs.profSignoutConfirm.classList.remove('hidden');
+        this.refs.profSignoutConfirmNo.focus();
+        return;
+      }
+      this.performSignOut();
+    });
+
+    this.refs.profSignoutConfirmNo.addEventListener('click', () => {
+      this.refs.profSignoutConfirm.classList.add('hidden');
+    });
+
+    this.refs.profSignoutConfirmYes.addEventListener('click', () => {
+      this.performSignOut();
+    });
+  }
+
+  private async bootstrapAccount(): Promise<void> {
+    const acc = await this.accountManager.bootstrap();
+    this.net.setAuthToken(this.accountManager.token);
+    this.renderAccountUI(acc);
+    if (!acc) {
+      this.openAuthDialog(false);
+    }
+  }
+
+  private handleAccountChanged(acc: PlayerAccount | null): void {
+    this.net.setAuthToken(this.accountManager.token);
+    this.renderAccountUI(acc);
+  }
+
+  private setAvatarContent(el: HTMLElement, acc: PlayerAccount | null): void {
+    el.innerHTML = '';
+    if (acc?.avatarUrl) {
+      const img = document.createElement('img');
+      img.src = acc.avatarUrl;
+      img.alt = '';
+      img.referrerPolicy = 'no-referrer';
+      img.onerror = () => {
+        el.textContent = (acc.name.trim()[0] || 'P').toUpperCase();
+      };
+      el.appendChild(img);
+      return;
+    }
+    if (acc?.provider === 'ghost') {
+      el.innerHTML =
+        '<svg viewBox="0 0 24 24" width="60%" height="60%" fill="currentColor" aria-hidden="true"><path d="M12 2C7.58 2 4 5.58 4 10v9.5c0 .7.8 1.1 1.35.67l2.15-1.67 2.25 1.75c.44.34 1.06.34 1.5 0L12 19.67l.75.58c.44.34 1.06.34 1.5 0l2.25-1.75 2.15 1.67c.55.43 1.35.03 1.35-.67V10c0-4.42-3.58-8-8-8zm-2.5 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>';
+      return;
+    }
+    el.textContent = ((acc?.name || 'R').trim()[0] || 'R').toUpperCase();
+  }
+
+  private renderAccountUI(acc: PlayerAccount | null): void {
+    this.setAvatarContent(this.refs.accBarAvatar, acc);
+    if (!acc) {
+      this.refs.accBarName.textContent = 'KIRISH';
+      this.refs.accBarBadge.textContent = 'AKKAUNT';
+      this.refs.accBarBadge.className = 'acc-bar-badge ghost';
+      this.refs.accBarLevel.textContent = 'LVL 1';
+      this.refs.accBarXpFill.style.width = '0%';
+      this.refs.accBarCoins.textContent = '0';
+      return;
+    }
+
+    const isGoogle = acc.provider === 'google';
+    this.refs.accBarName.textContent = acc.name;
+    this.refs.accBarBadge.textContent = isGoogle ? 'GOOGLE' : 'GHOST';
+    this.refs.accBarBadge.className = `acc-bar-badge ${isGoogle ? 'google' : 'ghost'}`;
+    this.refs.accBarLevel.textContent = `LVL ${acc.level}`;
+    this.refs.accBarXpFill.style.width = `${acc.progressPct}%`;
+    this.refs.accBarCoins.textContent = acc.coins.toLocaleString('en-US');
+
+    // Sync default multiplayer callsign with account name
+    this.localName = acc.name;
+    if (document.activeElement !== this.refs.playerNameInput) {
+      this.refs.playerNameInput.value = acc.name;
+      this.refs.mpLocalAvatar.textContent = (acc.name.trim()[0] || 'S').toUpperCase();
+    }
+
+    // Keep Profile modal synchronized if open
+    if (this.refs.profileDialog.open) {
+      this.populateProfileFields(acc);
+    }
+  }
+
+  private populateProfileFields(acc: PlayerAccount): void {
+    const isGoogle = acc.provider === 'google';
+    this.setAvatarContent(this.refs.profAvatar, acc);
+    this.refs.profName.textContent = acc.name;
+    this.refs.profProviderBadge.textContent = isGoogle ? 'GOOGLE' : 'GHOST';
+    this.refs.profProviderBadge.className = `acc-bar-badge ${isGoogle ? 'google' : 'ghost'}`;
+    this.refs.profEmail.textContent = isGoogle
+      ? acc.email || 'Google akkaunt ulangan'
+      : acc.localOnly
+        ? 'Ghost akkaunt (oflayn saqlanmoqda)'
+        : 'Ghost akkaunt • Google’ga ulash mumkin';
+    this.refs.profLevel.textContent = `LVL ${acc.level}`;
+    this.refs.profXpProgress.max = Math.max(1, acc.xpForNextLevel);
+    this.refs.profXpProgress.value = acc.xpInLevel;
+    this.refs.profXpText.textContent = `${acc.xpInLevel} / ${acc.xpForNextLevel} XP (Jami: ${acc.totalXp})`;
+    this.refs.profCoins.textContent = acc.coins.toLocaleString('en-US');
+    this.refs.profStatMatches.textContent = String(acc.stats.matchesPlayed);
+    this.refs.profStatWins.textContent = String(acc.stats.wins);
+    this.refs.profStatKills.textContent = String(acc.stats.kills);
+    this.refs.profStatHeadshots.textContent = String(acc.stats.headshots);
+    if (document.activeElement !== this.refs.profileNameInput) {
+      this.refs.profileNameInput.value = acc.name;
+    }
+    this.refs.profLinkGoogleBox.classList.toggle('hidden', isGoogle);
+  }
+
+  private setAuthStatus(text: string, tone: '' | 'error' | 'success' = ''): void {
+    this.refs.authStatus.textContent = text;
+    this.refs.authStatus.className = `acc-status${tone ? ` ${tone}` : ''}`;
+  }
+
+  private setProfileStatus(text: string, tone: '' | 'error' | 'success' = ''): void {
+    this.refs.profileStatus.textContent = text;
+    this.refs.profileStatus.className = `acc-status${tone ? ` ${tone}` : ''}`;
+  }
+
+  private openAuthDialog(allowClose: boolean): void {
+    if (this.refs.profileDialog.open) {
+      this.refs.profileDialog.close();
+    }
+    this.setAuthStatus('');
+    this.refs.ghostNameInput.setCustomValidity('');
+    this.refs.ghostNameInput.removeAttribute('aria-invalid');
+    this.refs.ghostNameInput.value = '';
+    this.refs.authDialogClose.classList.toggle('hidden', !allowClose);
+    this.refs.authDialog.setAttribute('closedby', allowClose ? 'any' : 'none');
+
+    if (!this.refs.authDialog.open) {
+      this.refs.authDialog.showModal();
+    }
+    void this.setupGoogleButtonInAuthDialog();
+  }
+
+  private openProfileDialog(): void {
+    const acc = this.accountManager.account;
+    if (!acc) {
+      this.openAuthDialog(false);
+      return;
+    }
+    this.setProfileStatus('');
+    this.refs.profSignoutConfirm.classList.add('hidden');
+    this.refs.profileNameInput.setCustomValidity('');
+    this.refs.profileNameInput.removeAttribute('aria-invalid');
+    this.populateProfileFields(acc);
+
+    if (!this.refs.profileDialog.open) {
+      this.refs.profileDialog.showModal();
+    }
+
+    if (acc.provider === 'ghost') {
+      void this.setupGoogleButtonInProfileDialog();
+    }
+  }
+
+  private async setupGoogleButtonInAuthDialog(): Promise<void> {
+    await this.accountManager.fetchConfig();
+    if (!this.refs.authDialog.open) return;
+
+    if (!this.accountManager.config.googleEnabled) {
+      this.refs.authGoogleSlot.innerHTML = '';
+      this.refs.authGoogleFallbackBtn.classList.remove('hidden');
+      this.refs.authGoogleHint.classList.remove('hidden');
+      this.refs.authGoogleHint.textContent =
+        "Google Sign-In faollashishi uchun .env yoki Render sozlamasiga GOOGLE_CLIENT_ID qo'shing.";
+      return;
+    }
+
+    this.refs.authGoogleFallbackBtn.classList.add('hidden');
+    this.refs.authGoogleHint.classList.add('hidden');
+    const rendered = await this.accountManager.renderGoogleButton(this.refs.authGoogleSlot, {
+      mode: 'login',
+      onCredential: (credential) => {
+        void this.handleGoogleCredential(credential, false);
+      },
+    });
+    if (!rendered) {
+      this.refs.authGoogleFallbackBtn.classList.remove('hidden');
+      this.refs.authGoogleHint.classList.remove('hidden');
+      this.refs.authGoogleHint.textContent =
+        "Google SDK yuklanmadi (internet aloqasini tekshiring). Hozircha Ghost akkaunt bilan kiring.";
+    }
+  }
+
+  private async setupGoogleButtonInProfileDialog(): Promise<void> {
+    await this.accountManager.fetchConfig();
+    if (!this.refs.profileDialog.open || this.accountManager.account?.provider === 'google') return;
+
+    if (!this.accountManager.config.googleEnabled) {
+      this.refs.profGoogleLinkSlot.innerHTML = '';
+      this.refs.profGoogleLinkFallback.classList.remove('hidden');
+      this.refs.profGoogleLinkHint.classList.remove('hidden');
+      this.refs.profGoogleLinkHint.textContent =
+        "Google'ga ulash uchun serverda GOOGLE_CLIENT_ID o'rnatilgan bo'lishi kerak.";
+      return;
+    }
+
+    this.refs.profGoogleLinkFallback.classList.add('hidden');
+    this.refs.profGoogleLinkHint.classList.add('hidden');
+    const rendered = await this.accountManager.renderGoogleButton(this.refs.profGoogleLinkSlot, {
+      mode: 'link',
+      onCredential: (credential) => {
+        void this.handleGoogleCredential(credential, true);
+      },
+    });
+    if (!rendered) {
+      this.refs.profGoogleLinkFallback.classList.remove('hidden');
+      this.refs.profGoogleLinkHint.classList.remove('hidden');
+      this.refs.profGoogleLinkHint.textContent = "Google SDK yuklanmadi. Internet aloqasini tekshiring.";
+    }
+  }
+
+  private async handleGhostSubmit(): Promise<void> {
+    this.refs.ghostSubmitBtn.disabled = true;
+    this.setAuthStatus('Ghost akkaunt yaratilmoqda...');
+    try {
+      const acc = await this.accountManager.createGhostAccount(this.refs.ghostNameInput.value);
+      this.setAuthStatus(`Xush kelibsiz, ${acc.name}!`, 'success');
+      this.refs.authDialog.close('ghost');
+    } catch (err) {
+      this.setAuthStatus(err instanceof Error ? err.message : 'Xatolik yuz berdi', 'error');
+    } finally {
+      this.refs.ghostSubmitBtn.disabled = false;
+    }
+  }
+
+  private async handleGoogleCredential(credential: string, linkCurrent: boolean): Promise<void> {
+    if (linkCurrent) {
+      this.setProfileStatus("Google akkauntga ulanmoqda...");
+    } else {
+      this.setAuthStatus("Google akkaunt tasdiqlanmoqda...");
+    }
+
+    try {
+      const res = await this.accountManager.authenticateWithGoogle(credential, linkCurrent);
+      if (linkCurrent) {
+        this.populateProfileFields(res.account);
+        this.setProfileStatus(
+          res.upgraded
+            ? "Google akkaunt ulandi! Barcha level va pullaringiz saqlandi."
+            : "Google akkauntga muvaffaqiyatli kirdingiz!",
+          'success'
+        );
+      } else {
+        this.setAuthStatus(`Xush kelibsiz, ${res.account.name}!`, 'success');
+        this.refs.authDialog.close('google');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google bilan kirishda xatolik';
+      if (linkCurrent) this.setProfileStatus(msg, 'error');
+      else this.setAuthStatus(msg, 'error');
+    }
+  }
+
+  private async handleProfileRename(): Promise<void> {
+    this.refs.profileNameSaveBtn.disabled = true;
+    this.setProfileStatus('Saqlanmoqda...');
+    try {
+      const updated = await this.accountManager.updateDisplayName(this.refs.profileNameInput.value);
+      this.populateProfileFields(updated);
+      this.net.setAuthToken(this.accountManager.token);
+      this.setProfileStatus('Ismingiz muvaffaqiyatli saqlandi!', 'success');
+    } catch (err) {
+      this.setProfileStatus(err instanceof Error ? err.message : 'Xatolik yuz berdi', 'error');
+    } finally {
+      this.refs.profileNameSaveBtn.disabled = false;
+    }
+  }
+
+  private performSignOut(): void {
+    this.refs.profSignoutConfirm.classList.add('hidden');
+    if (this.gameMode === 'online' && this.net.roomCode) {
+      this.returnToLobby();
+    }
+    this.accountManager.signOut();
+    if (this.refs.profileDialog.open) {
+      this.refs.profileDialog.close('signout');
+    }
+    this.openAuthDialog(false);
+  }
+
+  private async awardBotMatchReward(playerWon: boolean): Promise<void> {
+    if (!this.accountManager.account) return;
+    const reward = await this.accountManager.recordBotMatch({
+      difficulty: this.bot.difficulty,
+      playerScore: this.playerScore,
+      botScore: this.botScore,
+      headshots: this.totalHeadshots,
+      won: playerWon,
+    });
+    if (!reward) return;
+    this.lastMatchReward = reward;
+    if (reward.leveledUp) {
+      this.audio.playRoundEnd(true);
+    }
+    this.renderMatchRewardCard();
+  }
+
+  private renderMatchRewardCard(): void {
+    const reward = this.lastMatchReward;
+    const acc = this.accountManager.account;
+    if (!reward || !acc) {
+      this.refs.matchRewardCard.classList.add('hidden');
+      return;
+    }
+
+    this.refs.matchRewardCard.classList.remove('hidden');
+    this.refs.matchRewardCard.classList.toggle('leveled-up', reward.leveledUp);
+    this.refs.rewardXpVal.textContent = `+${reward.xpGained} XP`;
+    this.refs.rewardCoinsVal.textContent = `+${reward.coinsGained.toLocaleString('en-US')} 💰`;
+    this.refs.rewardLevelText.textContent = `LVL ${acc.level} • ${acc.xpInLevel} / ${acc.xpForNextLevel} XP • Jami pul: ${acc.coins.toLocaleString('en-US')}`;
+    this.refs.rewardXpFill.style.width = `${acc.progressPct}%`;
+    if (reward.leveledUp) {
+      this.refs.rewardLevelupBadge.textContent = `LEVEL UP! LVL ${reward.oldLevel} → LVL ${reward.newLevel}`;
+      this.refs.rewardLevelupBadge.classList.remove('hidden');
+    } else {
+      this.refs.rewardLevelupBadge.classList.add('hidden');
+    }
   }
 
   private escapeHtml(str: string): string {
@@ -1734,6 +2271,10 @@ export class RivalsGame {
         const nm = document.createElement('div');
         nm.className = 'mp-slot-name';
         nm.textContent = `${isHost ? '★ ' : ''}${p.name}`;
+        const lvlPill = document.createElement('span');
+        lvlPill.className = 'mp-lvl-pill';
+        lvlPill.textContent = `LVL ${p.level ?? 1}`;
+        nm.appendChild(lvlPill);
         const role = document.createElement('div');
         role.className = 'mp-slot-role';
         role.textContent = isHost && isMe ? 'SIZ • HOST' : isHost ? 'XONA EGASI' : isMe ? 'SIZ' : "O'YINCHI";
@@ -1850,8 +2391,12 @@ export class RivalsGame {
     password?: string
   ): Promise<void> {
     this.audio.unlock();
+    if (!this.accountManager.account) {
+      this.openAuthDialog(false);
+      return;
+    }
     const rawName = this.refs.playerNameInput.value.trim();
-    this.localName = rawName || 'SIZ';
+    this.localName = rawName || this.accountManager.account.name || 'SIZ';
 
     if (action === 'create_room' && this.lobbyIsPrivate) {
       const pw = this.refs.mpCreatePass.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
@@ -1882,6 +2427,7 @@ export class RivalsGame {
         code,
         name: this.localName,
         password: password ?? '',
+        token: this.accountManager.token ?? '',
       });
     } else if (action === 'create_room') {
       const pw = this.lobbyIsPrivate
@@ -1893,9 +2439,15 @@ export class RivalsGame {
         mapId: this.currentMapId,
         isPrivate: this.lobbyIsPrivate,
         password: pw,
+        token: this.accountManager.token ?? '',
       });
     } else {
-      this.net.send({ type: 'quick_match', name: this.localName, mapId: this.currentMapId });
+      this.net.send({
+        type: 'quick_match',
+        name: this.localName,
+        mapId: this.currentMapId,
+        token: this.accountManager.token ?? '',
+      });
     }
   }
 
@@ -1906,6 +2458,27 @@ export class RivalsGame {
   }
 
   private handleServerMessage(msg: ServerMsg): void {
+    if (msg.type === 'auth_ok') {
+      this.accountManager.applyServerAccount(msg.account);
+      return;
+    }
+
+    if (msg.type === 'auth_error') {
+      return;
+    }
+
+    if (msg.type === 'match_reward') {
+      this.accountManager.applyServerAccount(msg.account);
+      this.lastMatchReward = msg.reward;
+      if (msg.reward.leveledUp) {
+        this.audio.playRoundEnd(true);
+      }
+      if (this.phase === 'match_end') {
+        this.renderMatchRewardCard();
+      }
+      return;
+    }
+
     if (msg.type === 'room_list') {
       this.renderRoomList(msg.rooms);
       return;
@@ -1979,6 +2552,10 @@ export class RivalsGame {
     }
 
     if (msg.type === 'round_start') {
+      if (msg.round === 1) {
+        this.lastMatchReward = null;
+        this.refs.matchRewardCard.classList.add('hidden');
+      }
       if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
         this.switchMap(msg.mapId, false);
       }
@@ -2370,6 +2947,10 @@ export class RivalsGame {
 
   private readonly onPlayClick = (): void => {
     this.audio.unlock();
+    if (!this.accountManager.account) {
+      this.openAuthDialog(false);
+      return;
+    }
     if (this.gameMode === 'online') {
       if (this.phase === 'match_end') {
         this.net.send({ type: 'rematch' });
@@ -2429,6 +3010,9 @@ export class RivalsGame {
     this.effects.clear();
     this.refs.damageLayer.innerHTML = '';
     this.refs.killFeed.innerHTML = '';
+    this.lastMatchReward = null;
+    this.botMatchRewardSent = false;
+    this.refs.matchRewardCard.classList.add('hidden');
     this.refs.statsRow.classList.add('hidden');
     this.refs.botLabel.classList.add('hidden');
     this.refs.restartBtn.classList.add('hidden');
@@ -2484,6 +3068,9 @@ export class RivalsGame {
     this.trainingHealTimer = 0;
     this.totalHeadshots = 0;
     this.totalDamage = 0;
+    this.lastMatchReward = null;
+    this.botMatchRewardSent = false;
+    this.refs.matchRewardCard.classList.add('hidden');
     this.hasLastKillShotDir = false;
     this.hasLastKillSourcePos = false;
     this.weapons.infiniteAmmo = true;
@@ -2523,6 +3110,9 @@ export class RivalsGame {
     this.roundNumber = 1;
     this.totalHeadshots = 0;
     this.totalDamage = 0;
+    this.lastMatchReward = null;
+    this.botMatchRewardSent = false;
+    this.refs.matchRewardCard.classList.add('hidden');
     this.weapons.resetMatchStats();
     this.refs.killFeed.innerHTML = '';
     this.updateScoreboard();
@@ -2647,7 +3237,7 @@ export class RivalsGame {
         const hpStyle = p.alive ? ` style="color:${this.getHpColors(hpNum / 100).text}"` : '';
         const statusTxt = p.alive ? `${hpNum} HP` : "O'LGAN";
         row.innerHTML =
-          `<span class="tsb-name"><span class="tsb-dot"></span>${this.escapeHtml(label)}</span>` +
+          `<span class="tsb-name"><span class="tsb-dot"></span>${this.escapeHtml(label)}<span class="mp-lvl-pill">LVL ${p.level ?? 1}</span></span>` +
           `<span class="tsb-num tsb-kill">${p.score}</span>` +
           `<span class="tsb-num tsb-death">${p.deaths ?? 0}</span>` +
           `<span class="tsb-st"${hpStyle}>${statusTxt}</span>`;
@@ -2957,6 +3547,10 @@ export class RivalsGame {
     if (this.playerScore >= TARGET_ROUNDS || this.botScore >= TARGET_ROUNDS) {
       this.phase = 'match_end';
       this.phaseTimer = playerWon ? 2.2 : 2.9;
+      if (this.gameMode === 'bot' && !this.botMatchRewardSent) {
+        this.botMatchRewardSent = true;
+        void this.awardBotMatchReward(playerWon);
+      }
       this.showBanner(
         playerWon ? "G'ALABA!" : "MAG'LUBIYAT",
         `${this.playerScore} - ${this.botScore} • ${detail}`,
@@ -3199,6 +3793,7 @@ export class RivalsGame {
           ? "Training to'xtatilgan. Xarita, qurol yoki nishonlarni o'zgartirib davom eting."
           : "O'yin to'xtatilgan. Sozlamalarni o'zgartiring yoki davom eting.";
       this.refs.statsRow.classList.add('hidden');
+      this.refs.matchRewardCard.classList.add('hidden');
       this.refs.diffGroup.classList.toggle('hidden', this.gameMode !== 'bot');
       this.refs.trainingCard.classList.toggle('hidden', this.gameMode !== 'training');
       this.refs.playBtn.textContent = 'DAVOM ETISH';
@@ -3220,6 +3815,7 @@ export class RivalsGame {
       ? 'Ajoyib o‘yin! Qayta o‘ynash yoki qiyinchilikni oshirish mumkin.'
       : "Yana urinib ko'ring — headshot va slide'dan foydalaning!";
     this.refs.statsRow.classList.remove('hidden');
+    this.renderMatchRewardCard();
     this.refs.statScore.textContent = isOnline
       ? `${this.teamScores[0]} - ${this.teamScores[1]}`
       : `${this.playerScore} - ${this.botScore}`;
