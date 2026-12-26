@@ -17,6 +17,8 @@ new RivalsGame(canvas, {
   diffSelector: document.getElementById('diff-selector')!,
   diffGroup: document.getElementById('diff-group')!,
   menuNav: document.getElementById('menu-nav')!,
+  modalTitle: document.getElementById('modal-title')!,
+  modalCloseBtn: document.getElementById('modal-close-btn') as HTMLButtonElement,
   sumMap: document.getElementById('sum-map')!,
   sumMode: document.getElementById('sum-mode')!,
   sumPrimary: document.getElementById('sum-primary')!,

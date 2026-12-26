@@ -288,11 +288,35 @@
 
         <!-- Primary Navigation Tabs -->
         <nav class="menu-nav" id="menu-nav" aria-label="Menyu bo'limlari">
-          <button class="menu-tab active" data-tab="play" type="button">O'YNA</button>
-          <button class="menu-tab" data-tab="loadout" type="button">XARITA &amp; QUROL</button>
-          <button class="menu-tab" data-tab="settings" type="button">SOZLAMALAR</button>
-          <button class="menu-tab" data-tab="controls" type="button">BOSHQARUV</button>
+          <button class="menu-tab active" data-tab="play" type="button">
+            <svg class="nav-ico" viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M5 3.5l12 6.5-12 6.5z"/></svg>
+            <span>O'YNA</span>
+          </button>
+          <button class="menu-tab" data-tab="loadout" type="button">
+            <svg class="nav-ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 5l5-2 5 2 5-2v12l-5 2-5-2-5 2V5z"/><path d="M7.5 3v12M12.5 5v12"/></svg>
+            <span>XARITA &amp; QUROL</span>
+          </button>
+          <button class="menu-tab" data-tab="settings" type="button">
+            <svg class="nav-ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3"/><path d="M10 2v2.2M10 15.8V18M2 10h2.2M15.8 10H18M4.3 4.3l1.6 1.6M14.1 14.1l1.6 1.6M15.7 4.3l-1.6 1.6M5.9 14.1l-1.6 1.6"/></svg>
+            <span>SOZLAMALAR</span>
+          </button>
+          <button class="menu-tab" data-tab="controls" type="button">
+            <svg class="nav-ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="16" height="10" rx="3"/><path d="M6.5 8v4M4.5 10h4"/><circle cx="13.5" cy="9" r="0.9" fill="currentColor"/><circle cx="15.5" cy="11" r="0.9" fill="currentColor"/></svg>
+            <span>BOSHQARUV</span>
+          </button>
         </nav>
+
+        <!-- Clean Modal Header Bar (shown only when a lobby modal tab is open) -->
+        <div class="modal-bar" id="modal-bar">
+          <div class="modal-bar-left">
+            <span class="modal-bar-dot"></span>
+            <h2 class="modal-bar-title" id="modal-title">XARITA &amp; QUROL</h2>
+          </div>
+          <button id="modal-close-btn" class="modal-close-btn" type="button" aria-label="Yopish">
+            <span>YOPISH</span>
+            <span class="modal-close-x">✕</span>
+          </button>
+        </div>
 
         <!-- TAB 1: PLAY -->
         <section class="tab-pane active" data-pane="play">
@@ -318,8 +342,14 @@
 
           <!-- Game Mode Switch: VS BOT vs ONLINE 3v3 -->
           <div class="game-mode-tabs" id="game-mode-tabs">
-            <button class="gmt-btn active" data-gm="bot" type="button">VS BOT</button>
-            <button class="gmt-btn" data-gm="online" type="button">ONLINE (3V3)</button>
+            <button class="gmt-btn active" data-gm="bot" type="button">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="6"/><circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5"/></svg>
+              <span>VS BOT</span>
+            </button>
+            <button class="gmt-btn" data-gm="online" type="button">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="7" cy="7" r="2.6"/><circle cx="13.5" cy="7.5" r="2.2"/><path d="M2.5 16c.6-2.8 2.4-4.2 4.5-4.2s3.9 1.4 4.5 4.2M12.5 12.2c1.8.2 3.4 1.4 4 3.8"/></svg>
+              <span>ONLINE 3V3</span>
+            </button>
           </div>
 
           <!-- Difficulty Selector (VS BOT only) -->
@@ -484,13 +514,15 @@
           </div>
         </section>
 
-        <!-- TAB 3: SETTINGS (organized into 3 crisp sub-tabs) -->
+        <!-- TAB 3: SETTINGS (modern 2-column sidebar + content layout) -->
         <section class="tab-pane" data-pane="settings">
-          <div class="settings-subnav" id="settings-subnav" role="tablist">
-            <button class="s-subtab active" data-sub="general" type="button">UMUMIY</button>
-            <button class="s-subtab" data-sub="mobile" type="button">MOBIL</button>
-            <button class="s-subtab" data-sub="gyro" type="button">GIROSKOP</button>
-          </div>
+          <div class="settings-layout">
+            <div class="settings-subnav" id="settings-subnav" role="tablist">
+              <button class="s-subtab active" data-sub="general" type="button">UMUMIY</button>
+              <button class="s-subtab" data-sub="mobile" type="button">MOBIL</button>
+              <button class="s-subtab" data-sub="gyro" type="button">GIROSKOP</button>
+            </div>
+            <div class="settings-content">
 
           <!-- Sub-tab: GENERAL -->
           <div class="settings-subpane active" data-subpane="general">
@@ -585,7 +617,7 @@
               </div>
             </div>
           </div>
-
+          </div>
           <button id="reset-settings-btn" class="reset-btn" type="button">STANDARTGA QAYTARISH</button>
         </section>
 

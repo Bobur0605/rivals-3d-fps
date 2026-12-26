@@ -57,6 +57,8 @@ export interface GameHudRefs {
   diffSelector: HTMLElement;
   diffGroup: HTMLElement;
   menuNav: HTMLElement;
+  modalTitle: HTMLElement;
+  modalCloseBtn: HTMLButtonElement;
   sumMap: HTMLElement;
   sumMode: HTMLElement;
   sumPrimary: HTMLElement;
@@ -594,8 +596,20 @@ export class RivalsGame {
     document.body.classList.toggle('pubg-lobby', isMenu);
     const activeTab =
       this.refs.menuNav.querySelector<HTMLButtonElement>('.menu-tab.active')?.dataset.tab ?? 'play';
+    const drawerOpen = isMenu && activeTab !== 'play';
+    document.body.classList.toggle('lobby-drawer-open', drawerOpen);
     const panel = this.refs.overlay.querySelector('.panel');
-    panel?.classList.toggle('drawer-open', isMenu && activeTab !== 'play');
+    panel?.classList.toggle('drawer-open', drawerOpen);
+
+    if (drawerOpen) {
+      const titles: Record<string, string> = {
+        loadout: 'XARITA & QUROL',
+        settings: 'SOZLAMALAR',
+        controls: 'BOSHQARUV',
+      };
+      this.refs.modalTitle.textContent = titles[activeTab] ?? 'MENYU';
+    }
+
     this.lobbyStage.group.visible = isMenu;
     if (isMenu) {
       this.weapons.setViewVisible(false);
@@ -991,11 +1005,22 @@ export class RivalsGame {
     this.refs.playBtn.addEventListener('click', this.onPlayClick);
     this.refs.restartBtn.addEventListener('click', this.onRestartClick);
 
-    // Primary navigation tabs
+    // Primary navigation tabs + modal close button / backdrop / Escape
     this.refs.menuNav.querySelectorAll<HTMLButtonElement>('.menu-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (btn.dataset.tab) this.switchMenuTab(btn.dataset.tab);
       });
+    });
+    this.refs.modalCloseBtn.addEventListener('click', () => this.switchMenuTab('play'));
+    this.refs.overlay.addEventListener('click', (e) => {
+      if (e.target === this.refs.overlay && document.body.classList.contains('lobby-drawer-open')) {
+        this.switchMenuTab('play');
+      }
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && this.phase === 'menu' && document.body.classList.contains('lobby-drawer-open')) {
+        this.switchMenuTab('play');
+      }
     });
 
     // Settings sub-tabs (UMUMIY | MOBIL | GIROSKOP)
@@ -1153,7 +1178,7 @@ export class RivalsGame {
     });
 
     window.addEventListener('pointerdown', (e) => {
-      if (this.phase !== 'menu' || this.isLocked) return;
+      if (this.phase !== 'menu' || this.isLocked || document.body.classList.contains('lobby-drawer-open')) return;
       const target = e.target as HTMLElement | null;
       if (
         target?.closest(
@@ -2030,7 +2055,7 @@ export class RivalsGame {
     if (this.useTouch()) {
       this.isLocked = true;
       this.lobbyStage.group.visible = false;
-      document.body.classList.remove('pubg-lobby');
+      document.body.classList.remove('pubg-lobby', 'lobby-drawer-open');
       this.hideRelockPrompt();
       this.refs.overlay.classList.add('hidden');
       this.refs.hud.classList.remove('hidden');
@@ -2425,7 +2450,7 @@ export class RivalsGame {
     this.isLocked = document.pointerLockElement === this.renderer.domElement;
     if (this.isLocked) {
       this.lobbyStage.group.visible = false;
-      document.body.classList.remove('pubg-lobby');
+      document.body.classList.remove('pubg-lobby', 'lobby-drawer-open');
       this.refs.overlay.classList.add('hidden');
       this.refs.hud.classList.remove('hidden');
       this.refs.worldUi.classList.remove('hidden');
