@@ -563,66 +563,91 @@ export class RivalBot {
   }
 
   private moveAndCollide(dt: number): void {
+    const eps = 0.001;
     const feetY = this.position.y;
     const headY = feetY + BOT_HEIGHT;
     let bumpedWall = false;
 
-    const resolveBotRampSide = (axis: 'x' | 'z') => {
+    const resolveBotRampSide = (axis: 'x' | 'z', prevCoord: number) => {
       const pad = BOT_RADIUS * 0.72;
       for (const ramp of this.arena.ramps) {
-        const inX = this.position.x + pad > ramp.minX && this.position.x - pad < ramp.maxX;
-        const inZ = this.position.z + pad > ramp.minZ && this.position.z - pad < ramp.maxZ;
+        const padX = axis === 'x' ? pad : pad - eps;
+        const padZ = axis === 'z' ? pad : pad - eps;
+        const inX = this.position.x + padX > ramp.minX && this.position.x - padX < ramp.maxX;
+        const inZ = this.position.z + padZ > ramp.minZ && this.position.z - padZ < ramp.maxZ;
         if (!inX || !inZ) continue;
         const cx = Math.max(ramp.minX, Math.min(ramp.maxX, this.position.x));
         const cz = Math.max(ramp.minZ, Math.min(ramp.maxZ, this.position.z));
         const rh = sampleRampHeight(ramp, cx, cz);
         if (rh === null || feetY >= rh - BOT_STEP) continue;
         if (axis === 'x') {
-          if (this.velocity.x > 0) this.position.x = ramp.minX - pad;
-          else if (this.velocity.x < 0) this.position.x = ramp.maxX + pad;
+          if (prevCoord + pad <= ramp.minX + eps) this.position.x = ramp.minX - pad - eps;
+          else if (prevCoord - pad >= ramp.maxX - eps) this.position.x = ramp.maxX + pad + eps;
+          else {
+            const pL = this.position.x + pad - ramp.minX;
+            const pR = ramp.maxX - (this.position.x - pad);
+            this.position.x = pL <= pR ? ramp.minX - pad - eps : ramp.maxX + pad + eps;
+          }
           this.velocity.x = 0;
         } else {
-          if (this.velocity.z > 0) this.position.z = ramp.minZ - pad;
-          else if (this.velocity.z < 0) this.position.z = ramp.maxZ + pad;
+          if (prevCoord + pad <= ramp.minZ + eps) this.position.z = ramp.minZ - pad - eps;
+          else if (prevCoord - pad >= ramp.maxZ - eps) this.position.z = ramp.maxZ + pad + eps;
+          else {
+            const pN = this.position.z + pad - ramp.minZ;
+            const pP = ramp.maxZ - (this.position.z - pad);
+            this.position.z = pN <= pP ? ramp.minZ - pad - eps : ramp.maxZ + pad + eps;
+          }
           this.velocity.z = 0;
         }
         bumpedWall = true;
       }
     };
 
+    const prevX = this.position.x;
     this.position.x += this.velocity.x * dt;
     for (const box of this.arena.colliders) {
       if (headY <= box.minY + 0.05 || feetY >= box.maxY - BOT_STEP) continue;
       if (
-        this.position.z + BOT_RADIUS > box.minZ &&
-        this.position.z - BOT_RADIUS < box.maxZ &&
+        this.position.z + BOT_RADIUS - eps > box.minZ &&
+        this.position.z - BOT_RADIUS + eps < box.maxZ &&
         this.position.x + BOT_RADIUS > box.minX &&
         this.position.x - BOT_RADIUS < box.maxX
       ) {
-        if (this.velocity.x > 0) this.position.x = box.minX - BOT_RADIUS;
-        else if (this.velocity.x < 0) this.position.x = box.maxX + BOT_RADIUS;
+        if (prevX + BOT_RADIUS <= box.minX + eps) this.position.x = box.minX - BOT_RADIUS - eps;
+        else if (prevX - BOT_RADIUS >= box.maxX - eps) this.position.x = box.maxX + BOT_RADIUS + eps;
+        else {
+          const pL = this.position.x + BOT_RADIUS - box.minX;
+          const pR = box.maxX - (this.position.x - BOT_RADIUS);
+          this.position.x = pL <= pR ? box.minX - BOT_RADIUS - eps : box.maxX + BOT_RADIUS + eps;
+        }
         this.velocity.x = 0;
         bumpedWall = true;
       }
     }
-    resolveBotRampSide('x');
+    resolveBotRampSide('x', prevX);
 
+    const prevZ = this.position.z;
     this.position.z += this.velocity.z * dt;
     for (const box of this.arena.colliders) {
       if (headY <= box.minY + 0.05 || feetY >= box.maxY - BOT_STEP) continue;
       if (
-        this.position.x + BOT_RADIUS > box.minX &&
-        this.position.x - BOT_RADIUS < box.maxX &&
+        this.position.x + BOT_RADIUS - eps > box.minX &&
+        this.position.x - BOT_RADIUS + eps < box.maxX &&
         this.position.z + BOT_RADIUS > box.minZ &&
         this.position.z - BOT_RADIUS < box.maxZ
       ) {
-        if (this.velocity.z > 0) this.position.z = box.minZ - BOT_RADIUS;
-        else if (this.velocity.z < 0) this.position.z = box.maxZ + BOT_RADIUS;
+        if (prevZ + BOT_RADIUS <= box.minZ + eps) this.position.z = box.minZ - BOT_RADIUS - eps;
+        else if (prevZ - BOT_RADIUS >= box.maxZ - eps) this.position.z = box.maxZ + BOT_RADIUS + eps;
+        else {
+          const pN = this.position.z + BOT_RADIUS - box.minZ;
+          const pP = box.maxZ - (this.position.z - BOT_RADIUS);
+          this.position.z = pN <= pP ? box.minZ - BOT_RADIUS - eps : box.maxZ + BOT_RADIUS + eps;
+        }
         this.velocity.z = 0;
         bumpedWall = true;
       }
     }
-    resolveBotRampSide('z');
+    resolveBotRampSide('z', prevZ);
 
     // Flip strafe/flank or hop if stuck against a wall/crate/ramp side
 

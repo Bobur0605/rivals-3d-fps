@@ -3,6 +3,7 @@ import { sampleRampHeight } from './arena';
 import type { ArenaData, MoveState, PlayerHudState, SpawnPoint } from './types';
 
 const PLAYER_RADIUS = 0.55;
+const COLLISION_EPS = 0.001;
 const STAND_HEIGHT = 2.05;
 const CROUCH_HEIGHT = 1.25;
 const STAND_EYE = 1.72;
@@ -498,44 +499,60 @@ export class PlayerController {
     const activeStep = onRampNow ? STEP_HEIGHT + 0.28 : STEP_HEIGHT;
 
     // X axis (boxes + ramp side/back walls!)
+    const prevX = this.position.x;
     this.position.x += this.velocity.x * dt;
     for (const box of this.arena.colliders) {
       if (headY <= box.minY + 0.05 || feetY >= box.maxY - activeStep) continue;
       if (
-        this.position.z + PLAYER_RADIUS > box.minZ &&
-        this.position.z - PLAYER_RADIUS < box.maxZ &&
+        this.position.z + PLAYER_RADIUS - COLLISION_EPS > box.minZ &&
+        this.position.z - PLAYER_RADIUS + COLLISION_EPS < box.maxZ &&
         this.position.x + PLAYER_RADIUS > box.minX &&
         this.position.x - PLAYER_RADIUS < box.maxX
       ) {
-        if (this.velocity.x > 0) {
-          this.position.x = box.minX - PLAYER_RADIUS;
-        } else if (this.velocity.x < 0) {
-          this.position.x = box.maxX + PLAYER_RADIUS;
+        if (prevX + PLAYER_RADIUS <= box.minX + COLLISION_EPS) {
+          this.position.x = box.minX - PLAYER_RADIUS - COLLISION_EPS;
+        } else if (prevX - PLAYER_RADIUS >= box.maxX - COLLISION_EPS) {
+          this.position.x = box.maxX + PLAYER_RADIUS + COLLISION_EPS;
+        } else {
+          const penLeft = this.position.x + PLAYER_RADIUS - box.minX;
+          const penRight = box.maxX - (this.position.x - PLAYER_RADIUS);
+          this.position.x =
+            penLeft <= penRight
+              ? box.minX - PLAYER_RADIUS - COLLISION_EPS
+              : box.maxX + PLAYER_RADIUS + COLLISION_EPS;
         }
         this.velocity.x = 0;
       }
     }
-    this.resolveRampSideCollision('x', feetY);
+    this.resolveRampSideCollision('x', feetY, prevX);
 
     // Z axis (boxes + ramp side/back walls!)
+    const prevZ = this.position.z;
     this.position.z += this.velocity.z * dt;
     for (const box of this.arena.colliders) {
       if (headY <= box.minY + 0.05 || feetY >= box.maxY - activeStep) continue;
       if (
-        this.position.x + PLAYER_RADIUS > box.minX &&
-        this.position.x - PLAYER_RADIUS < box.maxX &&
+        this.position.x + PLAYER_RADIUS - COLLISION_EPS > box.minX &&
+        this.position.x - PLAYER_RADIUS + COLLISION_EPS < box.maxX &&
         this.position.z + PLAYER_RADIUS > box.minZ &&
         this.position.z - PLAYER_RADIUS < box.maxZ
       ) {
-        if (this.velocity.z > 0) {
-          this.position.z = box.minZ - PLAYER_RADIUS;
-        } else if (this.velocity.z < 0) {
-          this.position.z = box.maxZ + PLAYER_RADIUS;
+        if (prevZ + PLAYER_RADIUS <= box.minZ + COLLISION_EPS) {
+          this.position.z = box.minZ - PLAYER_RADIUS - COLLISION_EPS;
+        } else if (prevZ - PLAYER_RADIUS >= box.maxZ - COLLISION_EPS) {
+          this.position.z = box.maxZ + PLAYER_RADIUS + COLLISION_EPS;
+        } else {
+          const penNeg = this.position.z + PLAYER_RADIUS - box.minZ;
+          const penPos = box.maxZ - (this.position.z - PLAYER_RADIUS);
+          this.position.z =
+            penNeg <= penPos
+              ? box.minZ - PLAYER_RADIUS - COLLISION_EPS
+              : box.maxZ + PLAYER_RADIUS + COLLISION_EPS;
         }
         this.velocity.z = 0;
       }
     }
-    this.resolveRampSideCollision('z', feetY);
+    this.resolveRampSideCollision('z', feetY, prevZ);
 
     // Vertical movement & ground / ramp resolution
     const prevY = this.position.y;
@@ -562,10 +579,10 @@ export class PlayerController {
       const nextHead = this.position.y + this.currentHeight;
       for (const box of this.arena.colliders) {
         if (
-          this.position.x + PLAYER_RADIUS > box.minX &&
-          this.position.x - PLAYER_RADIUS < box.maxX &&
-          this.position.z + PLAYER_RADIUS > box.minZ &&
-          this.position.z - PLAYER_RADIUS < box.maxZ
+          this.position.x + PLAYER_RADIUS - COLLISION_EPS > box.minX &&
+          this.position.x - PLAYER_RADIUS + COLLISION_EPS < box.maxX &&
+          this.position.z + PLAYER_RADIUS - COLLISION_EPS > box.minZ &&
+          this.position.z - PLAYER_RADIUS + COLLISION_EPS < box.maxZ
         ) {
           if (nextHead > box.minY && prevY + this.currentHeight <= box.minY + 0.35) {
             this.position.y = box.minY - this.currentHeight;
@@ -597,11 +614,13 @@ export class PlayerController {
    * Solid horizontal collision against the tall sides/back of ramps so players
    * can never clip sideways or underneath a ramp wedge.
    */
-  private resolveRampSideCollision(axis: 'x' | 'z', feetY: number): void {
+  private resolveRampSideCollision(axis: 'x' | 'z', feetY: number, prevCoord: number): void {
     const pad = PLAYER_RADIUS * 0.72;
     for (const ramp of this.arena.ramps) {
-      const inX = this.position.x + pad > ramp.minX && this.position.x - pad < ramp.maxX;
-      const inZ = this.position.z + pad > ramp.minZ && this.position.z - pad < ramp.maxZ;
+      const padX = axis === 'x' ? pad : pad - COLLISION_EPS;
+      const padZ = axis === 'z' ? pad : pad - COLLISION_EPS;
+      const inX = this.position.x + padX > ramp.minX && this.position.x - padX < ramp.maxX;
+      const inZ = this.position.z + padZ > ramp.minZ && this.position.z - padZ < ramp.maxZ;
       if (!inX || !inZ) continue;
 
       // Sample ramp height at player's clamped point inside ramp bounds
@@ -614,12 +633,26 @@ export class PlayerController {
       if (feetY >= rh - STEP_HEIGHT) continue;
 
       if (axis === 'x') {
-        if (this.velocity.x > 0) this.position.x = ramp.minX - pad;
-        else if (this.velocity.x < 0) this.position.x = ramp.maxX + pad;
+        if (prevCoord + pad <= ramp.minX + COLLISION_EPS) {
+          this.position.x = ramp.minX - pad - COLLISION_EPS;
+        } else if (prevCoord - pad >= ramp.maxX - COLLISION_EPS) {
+          this.position.x = ramp.maxX + pad + COLLISION_EPS;
+        } else {
+          const penL = this.position.x + pad - ramp.minX;
+          const penR = ramp.maxX - (this.position.x - pad);
+          this.position.x = penL <= penR ? ramp.minX - pad - COLLISION_EPS : ramp.maxX + pad + COLLISION_EPS;
+        }
         this.velocity.x = 0;
       } else {
-        if (this.velocity.z > 0) this.position.z = ramp.minZ - pad;
-        else if (this.velocity.z < 0) this.position.z = ramp.maxZ + pad;
+        if (prevCoord + pad <= ramp.minZ + COLLISION_EPS) {
+          this.position.z = ramp.minZ - pad - COLLISION_EPS;
+        } else if (prevCoord - pad >= ramp.maxZ - COLLISION_EPS) {
+          this.position.z = ramp.maxZ + pad + COLLISION_EPS;
+        } else {
+          const penN = this.position.z + pad - ramp.minZ;
+          const penP = ramp.maxZ - (this.position.z - pad);
+          this.position.z = penN <= penP ? ramp.minZ - pad - COLLISION_EPS : ramp.maxZ + pad + COLLISION_EPS;
+        }
         this.velocity.z = 0;
       }
     }
