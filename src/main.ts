@@ -66,6 +66,7 @@ new RivalsGame(canvas, {
   damageDir: document.getElementById('damage-dir')!,
   playBtn: document.getElementById('play-btn') as HTMLButtonElement,
   restartBtn: document.getElementById('restart-btn') as HTMLButtonElement,
+  lobbyBtn: document.getElementById('lobby-btn') as HTMLButtonElement,
   fpsCounter: document.getElementById('fps-counter')!,
   perfDiag: document.getElementById('perf-diag')!,
   resumeLandscape: document.getElementById('resume-landscape')!,

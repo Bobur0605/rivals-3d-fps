@@ -2474,7 +2474,8 @@ body.pubg-lobby .panel:not(.drawer-open) .play-btn:active {
   transform: translateY(1px);
 }
 
-body.pubg-lobby .panel:not(.drawer-open) .hint {
+body.pubg-lobby .panel:not(.drawer-open) .hint,
+body.pubg-lobby .panel:not(.drawer-open) .footer-sub-actions {
   display: none;
 }
 
@@ -3723,22 +3724,56 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
   box-shadow: 0 14px 34px rgba(245, 158, 11, 0.45);
 }
 
-.secondary-btn {
-  width: 100%;
+.footer-sub-actions {
+  display: flex;
+  gap: 10px;
   margin-top: 10px;
+}
+
+.footer-sub-actions:has(> :not(.hidden)) {
+  display: flex;
+}
+
+.footer-sub-actions:not(:has(> :not(.hidden))) {
+  display: none;
+}
+
+.secondary-btn {
+  flex: 1;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 12px;
-  padding: 11px 20px;
-  font-size: 13px;
+  padding: 11px 16px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.08em;
   color: #e2e8f0;
   background: rgba(255, 255, 255, 0.08);
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .secondary-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.lobby-exit-btn {
+  flex: 1;
+  border: 1px solid rgba(255, 82, 82, 0.55);
+  border-radius: 12px;
+  padding: 11px 16px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.16);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.lobby-exit-btn:hover {
+  background: rgba(239, 68, 68, 0.3);
+  border-color: rgba(255, 82, 82, 0.85);
+  color: #ffffff;
 }
 
 .hint {

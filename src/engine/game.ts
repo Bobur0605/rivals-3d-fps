@@ -107,6 +107,7 @@ export interface GameHudRefs {
   damageDir: HTMLElement;
   playBtn: HTMLButtonElement;
   restartBtn: HTMLButtonElement;
+  lobbyBtn: HTMLButtonElement;
   fpsCounter: HTMLElement;
   perfDiag: HTMLElement;
   resumeLandscape: HTMLElement;
@@ -1021,6 +1022,7 @@ export class RivalsGame {
     document.addEventListener('webkitfullscreenchange', this.onFullscreenChange);
     this.refs.playBtn.addEventListener('click', this.onPlayClick);
     this.refs.restartBtn.addEventListener('click', this.onRestartClick);
+    this.refs.lobbyBtn.addEventListener('click', this.onLobbyClick);
 
     // Primary navigation tabs + modal close button / backdrop / Escape
     this.refs.menuNav.querySelectorAll<HTMLButtonElement>('.menu-tab').forEach((btn) => {
@@ -1387,25 +1389,8 @@ export class RivalsGame {
       }, 1200);
     });
     this.refs.mpLeaveBtn.addEventListener('click', () => {
-      this.net.send({ type: 'leave_room' });
-      this.net.roomCode = null;
-      this.onlineMatchActive = false;
-      this.onlineSpectating = false;
-      this.onlineRoomPhase = 'waiting';
-      this.teamScores = [0, 0];
-      this.roomPlayers = [];
-      this.clearRemotePlayers();
-      this.refs.onlineBox.classList.remove('in-room');
-      this.refs.mpRoomPill.classList.add('hidden');
-      this.refs.mpStartBtn.classList.add('hidden');
-      this.refs.pingCounter.classList.add('hidden');
+      this.returnToLobby();
       this.refs.mpStatus.textContent = "Roomdan chiqdingiz — boshqa xonaga kiring yoki yangisini yarating!";
-      this.refs.playBtn.classList.add('hidden');
-      this.phase = 'menu';
-      this.updateMapSelectorVisibility();
-      this.updateScoreboard();
-      // Keep WS connected and refresh live room browser immediately!
-      void this.refreshRoomList();
     });
   }
 
@@ -1697,6 +1682,7 @@ export class RivalsGame {
       if (!this.onlineMatchActive) {
         this.refs.playBtn.classList.add('hidden');
         this.refs.restartBtn.classList.add('hidden');
+        this.refs.lobbyBtn.classList.add('hidden');
       }
       return;
     }
@@ -1741,6 +1727,8 @@ export class RivalsGame {
       this.refs.playBtn.textContent = "O'YNASH";
     }
 
+    this.refs.restartBtn.classList.add('hidden');
+    this.refs.lobbyBtn.classList.add('hidden');
     this.phase = 'menu';
     this.updateMapSelectorVisibility();
     this.updateScoreboard();
@@ -2245,6 +2233,70 @@ export class RivalsGame {
     this.enterPlaySession();
   };
 
+  private readonly onLobbyClick = (): void => {
+    this.audio.unlock();
+    this.returnToLobby();
+  };
+
+  private returnToLobby(): void {
+    this.hideRelockPrompt();
+    this.hideBanner();
+    this.player.clearInputs();
+    this.weapons.clearInput();
+    this.weapons.clearGrenades();
+    this.weapons.setViewVisible(false);
+    this.effects.clear();
+    this.refs.damageLayer.innerHTML = '';
+    this.refs.killFeed.innerHTML = '';
+    this.refs.statsRow.classList.add('hidden');
+    this.refs.botLabel.classList.add('hidden');
+    this.refs.restartBtn.classList.add('hidden');
+    this.refs.lobbyBtn.classList.add('hidden');
+    this.refs.scopeOverlay.classList.add('hidden');
+    this.refs.pauseBtn.classList.add('hidden');
+    this.touch.setVisible(false);
+    document.body.classList.remove('touch-active');
+
+    if (this.gameMode === 'online' && this.net.roomCode) {
+      this.net.send({ type: 'leave_room' });
+      this.net.roomCode = null;
+      this.onlineMatchActive = false;
+      this.onlineSpectating = false;
+      this.onlineRoomPhase = 'waiting';
+      this.teamScores = [0, 0];
+      this.roomPlayers = [];
+      this.clearRemotePlayers();
+      this.refs.onlineBox.classList.remove('in-room');
+      this.refs.mpRoomPill.classList.add('hidden');
+      this.refs.mpStartBtn.classList.add('hidden');
+      this.refs.pingCounter.classList.add('hidden');
+      this.refs.mpStatus.textContent = "Lobbyga qaytdingiz — xona yarating yoki ro'yxatdan tanlang";
+      this.refs.playBtn.classList.add('hidden');
+      void this.refreshRoomList();
+    } else if (this.gameMode === 'training') {
+      this.refs.diffGroup.classList.add('hidden');
+      this.refs.trainingCard.classList.remove('hidden');
+      this.refs.overlayTag.textContent = 'TRAINING • BOTSIZ';
+      this.refs.playBtn.classList.remove('hidden');
+      this.refs.playBtn.textContent = 'TRAINING BOSHLASH';
+    } else {
+      this.refs.diffGroup.classList.remove('hidden');
+      this.refs.trainingCard.classList.add('hidden');
+      this.refs.overlayTag.textContent = '1V1 DUEL • FIRST TO 5';
+      this.refs.playBtn.classList.remove('hidden');
+      this.refs.playBtn.textContent = "O'YNASH";
+    }
+
+    this.isLocked = false;
+    this.phase = 'menu';
+    this.refs.hud.classList.add('hidden');
+    this.refs.worldUi.classList.add('hidden');
+    this.refs.overlay.classList.remove('hidden');
+    this.updateMapSelectorVisibility();
+    this.updateScoreboard();
+    this.switchMenuTab('play');
+  }
+
   private startTrainingSession(): void {
     this.playerHp = this.playerMaxHp;
     this.trainingKills = 0;
@@ -2685,6 +2737,7 @@ export class RivalsGame {
       this.refs.restartBtn.classList.toggle('hidden', this.gameMode === 'online');
       this.refs.restartBtn.textContent =
         this.gameMode === 'training' ? 'QAYTA BOSHLASH' : "QAYTA O'YNASH";
+      this.refs.lobbyBtn.classList.remove('hidden');
     }
   }
 
@@ -2712,6 +2765,7 @@ export class RivalsGame {
     this.refs.statDamage.textContent = String(this.totalDamage);
     this.refs.playBtn.textContent = "QAYTA O'YNASH";
     this.refs.restartBtn.classList.add('hidden');
+    this.refs.lobbyBtn.classList.remove('hidden');
   }
 
   private readonly loop = (now: number): void => {
@@ -3190,6 +3244,7 @@ export class RivalsGame {
     document.removeEventListener('webkitfullscreenchange', this.onFullscreenChange);
     this.refs.playBtn.removeEventListener('click', this.onPlayClick);
     this.refs.restartBtn.removeEventListener('click', this.onRestartClick);
+    this.refs.lobbyBtn.removeEventListener('click', this.onLobbyClick);
     this.detachPlayerInput();
     this.detachWeaponInput();
     this.touch.dispose();
