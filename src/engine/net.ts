@@ -18,6 +18,7 @@ export interface RoomPlayerInfo {
   name: string;
   team: 0 | 1;
   score: number;
+  deaths?: number;
   alive: boolean;
   hp: number;
   rematchReady: boolean;
@@ -70,6 +71,7 @@ export type ServerMsg =
       victimSlot: number;
       weapon: string;
       headshot: boolean;
+      players?: RoomPlayerInfo[];
     }
   | {
       type: 'round_end';
@@ -87,6 +89,7 @@ export type ServerMsg =
   | {
       type: 'opp_state';
       slot: number;
+      round?: number;
       x: number;
       y: number;
       z: number;

@@ -136,6 +136,7 @@ function serializePlayers(room) {
     name: p.name,
     team: p.team,
     score: p.score,
+    deaths: p.deaths || 0,
     alive: p.alive,
     hp: p.hp,
     rematchReady: p.rematchReady,
@@ -358,6 +359,7 @@ function joinRoom(ws, room, name) {
     hp: joinAlive ? MAX_HP : 0,
     alive: joinAlive,
     score: 0,
+    deaths: 0,
     rematchReady: false,
   };
 
@@ -541,9 +543,15 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'state') {
+      // Only relay movement while round is actively playing and player is alive,
+      // and reject stale packets from previous rounds so players never visibly fly during respawn!
+      const sender = room.players[slot];
+      if (room.phase !== 'playing' || !sender || !sender.alive) return;
+      if (Number.isInteger(msg.round) && msg.round !== room.round) return;
       broadcast(room, {
         type: 'opp_state',
         slot,
+        round: room.round,
         x: msg.x,
         y: msg.y,
         z: msg.z,
@@ -599,7 +607,10 @@ wss.on('connection', (ws) => {
 
       victim.hp = Math.max(0, victim.hp - dmg);
       const killed = victim.hp <= 0;
-      if (killed) attacker.score += 1;
+      if (killed) {
+        attacker.score += 1;
+        victim.deaths = (victim.deaths || 0) + 1;
+      }
 
       send(victim.ws, {
         type: 'you_hit',
@@ -621,6 +632,7 @@ wss.on('connection', (ws) => {
           victimSlot: targetSlot,
           weapon: msg.weapon || 'RIFLE',
           headshot: Boolean(msg.headshot),
+          players: serializePlayers(room),
         });
         checkRoundEnd(room, slot, targetSlot, msg.weapon || 'RIFLE', msg.headshot);
       }
@@ -644,12 +656,14 @@ wss.on('connection', (ws) => {
       broadcast(room, { type: 'opp_hp', slot, hp: self.hp });
       if (self.hp <= 0) {
         self.alive = false;
+        self.deaths = (self.deaths || 0) + 1;
         broadcast(room, {
           type: 'player_killed',
           killerSlot: slot,
           victimSlot: slot,
           weapon: 'GRENADE',
           headshot: false,
+          players: serializePlayers(room),
         });
         checkRoundEnd(room, slot, slot, 'GRENADE', false);
       }
@@ -665,7 +679,10 @@ wss.on('connection', (ws) => {
       if (teamCount(room, 0) >= 1 && teamCount(room, 1) >= 1 && readyCount === players.length) {
         room.round = 1;
         room.teamScores = [0, 0];
-        for (const p of players) p.score = 0;
+        for (const p of players) {
+          p.score = 0;
+          p.deaths = 0;
+        }
         startRound(room);
       } else {
         broadcastRoomUpdate(room);

@@ -269,6 +269,73 @@
       </div>
     </div>
 
+    <!-- Round Respawn Transition Curtain (hides spawn repositioning cleanly) -->
+    <div id="round-fade" class="round-fade" aria-hidden="true"></div>
+
+    <!-- Online Match TAB Scoreboard Modal (hold TAB on desktop / tap top scoreboard on mobile) -->
+    <div id="tab-scoreboard" class="tab-scoreboard hidden" aria-live="polite">
+      <div class="tab-sb-card">
+        <div class="tab-sb-header">
+          <div class="tab-sb-team-score blue">
+            <span class="tab-sb-tname">KO'K JAMOA</span>
+            <strong id="tab-sb-blue-score">0</strong>
+          </div>
+          <div class="tab-sb-meta">
+            <div class="tab-sb-map" id="tab-sb-map">ARENA</div>
+            <div class="tab-sb-round" id="tab-sb-round">RAUND 1 • 10 GACHA</div>
+          </div>
+          <div class="tab-sb-team-score red">
+            <strong id="tab-sb-red-score">0</strong>
+            <span class="tab-sb-tname">QIZIL JAMOA</span>
+          </div>
+        </div>
+        <div class="tab-sb-grid">
+          <div class="tab-sb-col blue">
+            <div class="tab-sb-cols-head">
+              <span>O'YINCHI</span>
+              <span>KILL</span>
+              <span>O'LIM</span>
+              <span>HOLAT</span>
+            </div>
+            <div id="tab-sb-blue-rows" class="tab-sb-rows"></div>
+          </div>
+          <div class="tab-sb-col red">
+            <div class="tab-sb-cols-head">
+              <span>O'YINCHI</span>
+              <span>KILL</span>
+              <span>O'LIM</span>
+              <span>HOLAT</span>
+            </div>
+            <div id="tab-sb-red-rows" class="tab-sb-rows"></div>
+          </div>
+        </div>
+        <div class="tab-sb-foot" id="tab-sb-hint">TAB ni qo'yib yuborish — yopish</div>
+      </div>
+    </div>
+
+    <!-- Teammate Spectator HUD (when dead in Online 3v3) -->
+    <div id="spectate-ui" class="spectate-ui hidden">
+      <button id="spectate-prev-btn" class="spectate-nav-btn left" type="button" aria-label="Oldingi jamoadosh">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
+      <button id="spectate-next-btn" class="spectate-nav-btn right" type="button" aria-label="Keyingi jamoadosh">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+      <div class="spectate-bar">
+        <span class="spectate-badge">KUZATUV</span>
+        <div class="spectate-info">
+          <div class="spectate-name-row">
+            <strong id="spectate-name">JAMOADOSH</strong>
+            <span class="spectate-hp-val" id="spectate-hp-val">100 HP</span>
+          </div>
+          <div class="spectate-hp-track">
+            <div class="spectate-hp-fill" id="spectate-hp-fill"></div>
+          </div>
+        </div>
+        <span class="spectate-hint" id="spectate-hint">LMB: Keyingi</span>
+      </div>
+    </div>
+
     <!-- Subtle Landscape Recommendation on Portrait Phones -->
     <div id="rotate-hint" class="rotate-hint" aria-live="polite">
       Qulayroq o'ynash uchun telefonni gorizontal aylantiring ↻

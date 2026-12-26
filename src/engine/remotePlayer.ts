@@ -22,10 +22,13 @@ export class RemotePlayer {
   public readonly maxHp = 100;
   public alive = true;
   public yaw = Math.PI;
+  public camYaw = 0;
+  public camPitch = 0;
   public displayName = 'RAQIB';
 
   private targetPos = new THREE.Vector3();
   private targetYaw = Math.PI;
+  private targetCamPitch = 0;
   private targetCrouch = false;
   private targetGrounded = true;
   private crouchLerp = 0;
@@ -227,6 +230,9 @@ export class RemotePlayer {
     this.targetPos.copy(this.position);
     this.yaw = spawn.yaw + Math.PI; // Model faces +Z while camera yaw=0 faces -Z
     this.targetYaw = this.yaw;
+    this.camYaw = spawn.yaw;
+    this.camPitch = 0;
+    this.targetCamPitch = 0;
     this.lastX = this.position.x;
     this.lastZ = this.position.z;
     this.hp = this.maxHp;
@@ -246,13 +252,21 @@ export class RemotePlayer {
     y: number,
     z: number,
     camYaw: number,
+    camPitch: number,
     crouch: boolean,
     grounded: boolean,
     weapon: WeaponId
   ): void {
     this.targetPos.set(x, y, z);
+    // Snap instantly if position jumped far (e.g., spawn sync) instead of visibly flying across the map
+    if (this.position.distanceToSquared(this.targetPos) > 100) {
+      this.position.copy(this.targetPos);
+      this.lastX = x;
+      this.lastZ = z;
+    }
     // Player camera yaw=0 looks toward -Z; blocky model front is +Z
     this.targetYaw = camYaw + Math.PI;
+    this.targetCamPitch = Math.max(-1.45, Math.min(1.45, camPitch || 0));
     this.targetCrouch = crouch;
     this.targetGrounded = grounded;
 
@@ -383,6 +397,8 @@ export class RemotePlayer {
     while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
     while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     this.yaw += yawDiff * alpha;
+    this.camYaw = this.yaw - Math.PI;
+    this.camPitch += (this.targetCamPitch - this.camPitch) * alpha;
 
     this.crouchLerp = THREE.MathUtils.lerp(this.crouchLerp, this.targetCrouch ? 1 : 0, 1 - Math.exp(-14 * dt));
     this.torsoGroup.position.y = -this.crouchLerp * 0.46;
