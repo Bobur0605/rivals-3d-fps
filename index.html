@@ -3,6 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#060b16" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.json" />
     <title>RIVALS 3D — 1v1 Arena FPS</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -267,11 +272,19 @@
       Qulayroq o'ynash uchun telefonni gorizontal aylantiring ↻
     </div>
 
-    <!-- Tap-to-resume after phone lock/unlock (restores fullscreen + landscape lock) -->
+    <!-- Tap-to-enter / tap-to-resume Fullscreen + Landscape overlay on mobile -->
     <button id="resume-landscape" class="resume-landscape hidden" type="button">
-      <span class="rl-icon" aria-hidden="true">⟳</span>
-      <span class="rl-title">O'YINGA QAYTISH</span>
-      <span class="rl-sub">Ekranga teging — gorizontal rejim tiklanadi</span>
+      <span class="rl-icon" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="56" height="56" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8" y="18" width="48" height="28" rx="6" />
+          <path d="M50 28v8" />
+          <path d="M22 10a16 16 0 0 1 20 0" stroke="#ffb300" />
+          <path d="M40 6l3 4-5 1" stroke="#ffb300" />
+        </svg>
+      </span>
+      <span class="rl-title">RIVALS 3D</span>
+      <span class="rl-pill">FULLSCREEN • LANDSCAPE</span>
+      <span class="rl-sub">To'liq ekran va gorizontal rejim uchun ekranga teging</span>
     </button>
 
     <!-- Start / Pause / Match End Overlay -->

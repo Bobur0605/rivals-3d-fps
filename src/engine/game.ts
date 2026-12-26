@@ -503,6 +503,7 @@ export class RivalsGame {
     this.bindEvents();
     this.updateScoreboard();
     this.syncLobbyVisualMode();
+    this.initMobileFullscreen();
 
     this.lastTime = performance.now();
     this.loop(this.lastTime);
@@ -1225,28 +1226,35 @@ export class RivalsGame {
       { passive: true }
     );
 
-    // Tap-to-resume overlay: 'click' carries real user activation required by fullscreen API
+    // Tap-to-enter / tap-to-resume overlay: 'click' carries real user activation for fullscreen API
     this.refs.resumeLandscape.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      this.audio.unlock();
       this.hideRelockPrompt();
-      this.requestLandscapeFullscreen();
+      void this.requestLandscapeFullscreen();
     });
 
-    // Backup: pointerup / touchend (capture phase, before touch controls stopPropagation)
+    // Global capture backup: any tap in portrait or after relock immediately enters fullscreen + landscape
     const relockOnGesture = () => {
-      if (!this.needsOrientationRelock || !this.isLocked || !this.useTouch() || this.touch.isEditing()) return;
-      this.hideRelockPrompt();
-      this.requestLandscapeFullscreen();
+      if (!this.refs.resumeLandscape.classList.contains('hidden')) return;
+      if (!this.useTouch() || this.touch.isEditing() || !this.isFullscreenSupported()) return;
+      if (this.isFullscreenActive()) return;
+      const isPortrait = window.innerHeight > window.innerWidth;
+      if (this.needsOrientationRelock || isPortrait) {
+        this.hideRelockPrompt();
+        void this.requestLandscapeFullscreen();
+      }
     };
-    window.addEventListener('pointerup', relockOnGesture, { capture: true, passive: true });
+    window.addEventListener('click', relockOnGesture, { capture: true, passive: true });
     window.addEventListener('touchend', relockOnGesture, { capture: true, passive: true });
 
-    // If orientation flips to portrait mid-game while still fullscreen, re-apply lock
+    // Keep landscape locked if orientation flips while fullscreen (in Lobby AND in-game)
     screen.orientation?.addEventListener?.('change', () => {
-      if (this.isLocked && this.useTouch() && this.isFullscreenActive()) {
+      if (this.useTouch() && this.isFullscreenActive()) {
         this.tryLockLandscapeOnly();
       }
+      setTimeout(this.onResize, 80);
     });
 
     this.refs.modeToggle.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
@@ -2090,22 +2098,53 @@ export class RivalsGame {
     }
   }
 
-  private requestLandscapeFullscreen(): void {
+  private requestLandscapeFullscreen(): Promise<boolean> {
     try {
       const docEl = document.documentElement as HTMLElement & {
         webkitRequestFullscreen?: () => Promise<void> | void;
       };
+      if (this.isFullscreenActive()) {
+        this.tryLockLandscapeOnly();
+        return Promise.resolve(true);
+      }
       const fsPromise = docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.();
       if (fsPromise && typeof (fsPromise as Promise<void>).then === 'function') {
-        (fsPromise as Promise<void>)
-          .then(() => this.tryLockLandscapeOnly())
-          .catch(() => this.tryLockLandscapeOnly());
-      } else {
-        this.tryLockLandscapeOnly();
+        return (fsPromise as Promise<void>)
+          .then(() => {
+            this.tryLockLandscapeOnly();
+            setTimeout(this.onResize, 120);
+            return true;
+          })
+          .catch(() => {
+            this.tryLockLandscapeOnly();
+            return this.isFullscreenActive();
+          });
       }
+      this.tryLockLandscapeOnly();
+      return Promise.resolve(this.isFullscreenActive());
     } catch {
-      // Ignore fullscreen errors on iOS / embedded WebViews
+      return Promise.resolve(false);
     }
+  }
+
+  private initMobileFullscreen(): void {
+    if (!this.useTouch()) return;
+    if (this.isFullscreenActive()) {
+      this.tryLockLandscapeOnly();
+      return;
+    }
+    if (!this.isFullscreenSupported()) {
+      // iOS Safari has no fullscreen API; try orientation lock silently
+      this.tryLockLandscapeOnly();
+      return;
+    }
+    // Attempt immediate silent fullscreen + landscape (succeeds automatically in PWA / WebView);
+    // if mobile browser blocks auto-fullscreen without a tap, immediately show the 1-tap Fullscreen gate!
+    void this.requestLandscapeFullscreen().then((entered) => {
+      if (!entered && !this.isFullscreenActive() && this.useTouch()) {
+        this.showRelockPrompt('launch');
+      }
+    });
   }
 
   private enterPlaySession(): void {
@@ -2546,13 +2585,25 @@ export class RivalsGame {
     return Boolean(document.fullscreenEnabled || d.webkitFullscreenEnabled);
   }
 
-  private showRelockPrompt(): void {
-    if (!this.isLocked || !this.useTouch() || this.touch.isEditing()) return;
+  private showRelockPrompt(mode: 'launch' | 'resume' = 'resume'): void {
+    if (!this.useTouch() || this.touch.isEditing()) return;
+    if (mode === 'resume' && !this.isLocked) return;
     // iPhone Safari has no fullscreen API — rely on the rotate hint there instead
     if (!this.isFullscreenSupported()) return;
     this.needsOrientationRelock = true;
     this.player.clearInputs();
     this.weapons.clearInput();
+    const titleEl = this.refs.resumeLandscape.querySelector('.rl-title');
+    const subEl = this.refs.resumeLandscape.querySelector('.rl-sub');
+    if (titleEl) {
+      titleEl.textContent = mode === 'launch' ? 'RIVALS 3D' : "O'YINGA QAYTISH";
+    }
+    if (subEl) {
+      subEl.textContent =
+        mode === 'launch'
+          ? "To'liq ekran va gorizontal rejim uchun ekranga teging"
+          : "Ekranga teging — gorizontal to'liq ekran tiklanadi";
+    }
     this.refs.resumeLandscape.classList.remove('hidden');
   }
 
@@ -2567,10 +2618,10 @@ export class RivalsGame {
       this.weapons.clearInput();
       return;
     }
-    if (this.isLocked && this.useTouch()) {
+    if (this.useTouch()) {
       this.tryLockLandscapeOnly();
       if (!this.isFullscreenActive()) {
-        this.showRelockPrompt();
+        this.showRelockPrompt(this.isLocked ? 'resume' : 'launch');
       }
     }
   };
@@ -2579,8 +2630,14 @@ export class RivalsGame {
     if (this.isFullscreenActive()) {
       this.hideRelockPrompt();
       this.tryLockLandscapeOnly();
-    } else if (this.isLocked && this.useTouch()) {
-      this.showRelockPrompt();
+      setTimeout(this.onResize, 120);
+      setTimeout(this.onResize, 350);
+    } else if (this.useTouch()) {
+      if (this.isLocked) {
+        this.showRelockPrompt('resume');
+      } else if (window.innerHeight > window.innerWidth) {
+        this.needsOrientationRelock = true;
+      }
     }
   };
 
