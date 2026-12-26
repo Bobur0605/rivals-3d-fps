@@ -180,7 +180,7 @@ export class RivalsGame {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
-  private readonly pmrem: THREE.PMREMGenerator;
+  private readonly pmrem: THREE.PMREMGenerator | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private readonly ambientMotes: THREE.Points;
   private qualityTier: QualityTier = 'high';
@@ -237,6 +237,18 @@ export class RivalsGame {
   private readonly gyro: GyroController;
   private readonly refs: GameHudRefs;
   private isTouchHardware = detectTouchDevice();
+  private readonly isIOS =
+    typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+      (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+  private readonly isStandalone =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (navigator as Navigator & { standalone?: boolean }).standalone ||
+        window.matchMedia?.('(display-mode: fullscreen)').matches ||
+        window.matchMedia?.('(display-mode: standalone)').matches
+    );
+  private iosPortraitDismissed = false;
   private needsOrientationRelock = false;
   private touchPref: TouchPref = 'auto';
   private touchLookSens = 1.0;
@@ -302,24 +314,38 @@ export class RivalsGame {
     this.refs = refs;
     this.botNameEl = refs.botLabel.querySelector('.bot-name');
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    // Crash-proof WebGL creation for iOS Safari / restricted WebKit GPUs
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: false,
+        powerPreference: 'default',
+      });
+    }
+    const initVp = this.getViewportSize();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(initVp.w, initVp.h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.pmrem.compileEquirectangularShader();
+    try {
+      this.pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.pmrem.compileEquirectangularShader();
+    } catch {
+      this.pmrem = null;
+    }
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(0xbde3ff, 75, 195);
 
-    this.camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.05, 320);
+    this.camera = new THREE.PerspectiveCamera(78, initVp.w / Math.max(1, initVp.h), 0.05, 320);
     // Important: camera MUST be in the scene so weapon view-models attached to it render!
     this.scene.add(this.camera);
 
@@ -817,8 +843,9 @@ export class RivalsGame {
     this.perfSampleTime = 0;
     this.perfWarmupTimer = 1.6;
 
+    const vp = this.getViewportSize();
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setSize(vp.w, vp.h);
 
     // Shadow tuning: desktop 2048 live; mobile high 1024 live; balanced 1024 static baked once; low off
     const targetShadowSize = !this.isTouchHardware ? 2048 : tier === 'low' ? 0 : 1024;
@@ -915,18 +942,22 @@ export class RivalsGame {
     this.skyMat.needsUpdate = true;
     oldMap?.dispose();
 
-    // Bake lightweight PBR environment reflections from active map sky (disabled on low tier)
-    if (this.qualityTier !== 'low') {
-      const envScene = new THREE.Scene();
-      const envGeo = new THREE.SphereGeometry(20, 20, 12);
-      const envMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
-      envScene.add(new THREE.Mesh(envGeo, envMat));
-      const nextEnv = this.pmrem.fromScene(envScene, 0.02);
-      this.envRT?.dispose();
-      this.envRT = nextEnv;
-      this.scene.environment = nextEnv.texture;
-      envGeo.dispose();
-      envMat.dispose();
+    // Bake lightweight PBR environment reflections from active map sky (disabled on low tier or unsupported WebKit)
+    if (this.qualityTier !== 'low' && this.pmrem) {
+      try {
+        const envScene = new THREE.Scene();
+        const envGeo = new THREE.SphereGeometry(20, 20, 12);
+        const envMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
+        envScene.add(new THREE.Mesh(envGeo, envMat));
+        const nextEnv = this.pmrem.fromScene(envScene, 0.02);
+        this.envRT?.dispose();
+        this.envRT = nextEnv;
+        this.scene.environment = nextEnv.texture;
+        envGeo.dispose();
+        envMat.dispose();
+      } catch {
+        this.scene.environment = null;
+      }
     } else {
       this.scene.environment = null;
     }
@@ -1016,6 +1047,8 @@ export class RivalsGame {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onOrientationChange);
+    window.visualViewport?.addEventListener('resize', this.onResize);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
@@ -1233,6 +1266,13 @@ export class RivalsGame {
       e.preventDefault();
       e.stopPropagation();
       this.audio.unlock();
+      if (this.isIOS && !this.isFullscreenSupported()) {
+        this.iosPortraitDismissed = true;
+        this.hideRelockPrompt();
+        window.scrollTo(0, 0);
+        this.onResize();
+        return;
+      }
       this.hideRelockPrompt();
       void this.requestLandscapeFullscreen();
     });
@@ -1382,7 +1422,11 @@ export class RivalsGame {
     this.refs.mpCopyBtn.addEventListener('click', () => {
       const code = this.net.roomCode;
       if (!code) return;
-      void navigator.clipboard?.writeText(code);
+      try {
+        void navigator.clipboard?.writeText?.(code)?.catch(() => {});
+      } catch {
+        // Clipboard API blocked on iOS Safari HTTP/non-focused contexts
+      }
       this.refs.mpCopyBtn.textContent = 'OLINDI!';
       setTimeout(() => {
         this.refs.mpCopyBtn.textContent = 'NUSXA';
@@ -2122,8 +2166,13 @@ export class RivalsGame {
       return;
     }
     if (!this.isFullscreenSupported()) {
-      // iOS Safari has no fullscreen API; try orientation lock silently
+      // iPhone Safari does not support Web Fullscreen or orientation.lock();
+      // show sleek rotate-to-landscape & Home Screen Fullscreen guide while in portrait
       this.tryLockLandscapeOnly();
+      const vp = this.getViewportSize();
+      if (this.isIOS && vp.h > vp.w) {
+        this.showRelockPrompt('ios');
+      }
       return;
     }
     // Attempt immediate silent fullscreen + landscape (succeeds automatically in PWA / WebView);
@@ -2618,13 +2667,37 @@ export class RivalsGame {
     this.refs.hpFill.classList.toggle('low', low);
   }
 
+  private getViewportSize(): { w: number; h: number } {
+    const vv = window.visualViewport;
+    const w = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
+    const h = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
+    return { w, h };
+  }
+
   private readonly onResize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const { w, h } = this.getViewportSize();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.setSize(w, h);
+
+    // On iPhone Safari, automatically dismiss the rotate screen the moment user tilts to landscape!
+    if (this.isIOS && !this.isFullscreenSupported() && this.useTouch()) {
+      if (w > h) {
+        this.iosPortraitDismissed = false;
+        this.hideRelockPrompt();
+        window.scrollTo(0, 0);
+      } else if (!this.iosPortraitDismissed && !this.touch.isEditing()) {
+        this.showRelockPrompt('ios');
+      }
+    }
+  };
+
+  private readonly onOrientationChange = (): void => {
+    window.scrollTo(0, 0);
+    this.onResize();
+    setTimeout(this.onResize, 160);
+    setTimeout(this.onResize, 420);
   };
 
   private isFullscreenActive(): boolean {
@@ -2633,29 +2706,40 @@ export class RivalsGame {
   }
 
   private isFullscreenSupported(): boolean {
+    if (this.isIOS) return false;
     const d = document as Document & { webkitFullscreenEnabled?: boolean };
     return Boolean(document.fullscreenEnabled || d.webkitFullscreenEnabled);
   }
 
-  private showRelockPrompt(mode: 'launch' | 'resume' = 'resume'): void {
+  private showRelockPrompt(mode: 'launch' | 'resume' | 'ios' = 'resume'): void {
     if (!this.useTouch() || this.touch.isEditing()) return;
     if (mode === 'resume' && !this.isLocked) return;
-    // iPhone Safari has no fullscreen API — rely on the rotate hint there instead
-    if (!this.isFullscreenSupported()) return;
+    if (mode !== 'ios' && !this.isFullscreenSupported()) return;
     this.needsOrientationRelock = true;
     this.player.clearInputs();
     this.weapons.clearInput();
     const titleEl = this.refs.resumeLandscape.querySelector('.rl-title');
+    const pillEl = this.refs.resumeLandscape.querySelector('.rl-pill');
     const subEl = this.refs.resumeLandscape.querySelector('.rl-sub');
+    const iosTipEl = this.refs.resumeLandscape.querySelector('#rl-ios-tip');
+    const skipEl = this.refs.resumeLandscape.querySelector('#rl-skip');
     if (titleEl) {
-      titleEl.textContent = mode === 'launch' ? 'RIVALS 3D' : "O'YINGA QAYTISH";
+      titleEl.textContent = mode === 'resume' ? "O'YINGA QAYTISH" : 'RIVALS 3D';
+    }
+    if (pillEl) {
+      pillEl.textContent =
+        mode === 'ios' ? 'TELEFONNI GORIZONTAL AYLANTIRING' : 'FULLSCREEN • LANDSCAPE';
     }
     if (subEl) {
       subEl.textContent =
-        mode === 'launch'
-          ? "To'liq ekran va gorizontal rejim uchun ekranga teging"
-          : "Ekranga teging — gorizontal to'liq ekran tiklanadi";
+        mode === 'ios'
+          ? 'iPhone Safari avtomatik burilishga ruxsat bermaydi — telefonni yonbosh qiling.'
+          : mode === 'launch'
+            ? "To'liq ekran va gorizontal rejim uchun ekranga teging"
+            : "Ekranga teging — gorizontal to'liq ekran tiklanadi";
     }
+    iosTipEl?.classList.toggle('hidden', !(mode === 'ios' && !this.isStandalone));
+    skipEl?.classList.toggle('hidden', mode !== 'ios');
     this.refs.resumeLandscape.classList.remove('hidden');
   }
 
@@ -3238,6 +3322,8 @@ export class RivalsGame {
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onOrientationChange);
+    window.visualViewport?.removeEventListener('resize', this.onResize);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);
@@ -3253,7 +3339,7 @@ export class RivalsGame {
     this.trainingRange.dispose();
     this.lobbyStage.dispose();
     this.envRT?.dispose();
-    this.pmrem.dispose();
+    this.pmrem?.dispose();
     this.ambientMotes.geometry.dispose();
     (this.ambientMotes.material as THREE.Material).dispose();
     this.renderer.dispose();

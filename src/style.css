@@ -18,14 +18,26 @@
   margin: 0;
   padding: 0;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 html,
 body {
+  position: fixed;
+  inset: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
   background: #0f172a;
   font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
   color: var(--text-main);
@@ -33,8 +45,8 @@ body {
 
 #game-canvas {
   display: block;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   touch-action: none;
   will-change: transform;
 }
@@ -111,9 +123,37 @@ body {
 .resume-landscape .rl-sub {
   font-size: 13px;
   font-weight: 700;
-  max-width: 290px;
+  max-width: 300px;
   line-height: 1.45;
-  color: rgba(226, 232, 240, 0.82);
+  color: rgba(226, 232, 240, 0.85);
+}
+
+.resume-landscape .rl-ios-tip {
+  margin-top: 6px;
+  padding: 10px 14px;
+  max-width: 310px;
+  border-radius: 12px;
+  background: rgba(0, 229, 255, 0.1);
+  border: 1px solid rgba(0, 229, 255, 0.34);
+  font-size: 12px;
+  line-height: 1.45;
+  color: #e0f2fe;
+}
+
+.resume-landscape .rl-ios-tip strong {
+  color: #fde047;
+}
+
+.resume-landscape .rl-skip {
+  margin-top: 8px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(248, 250, 252, 0.86);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
 }
 
 /* Damage Vignette */
@@ -1051,6 +1091,7 @@ kbd {
   align-items: center;
   justify-content: center;
   background: radial-gradient(circle at center, rgba(15, 23, 42, 0.45), rgba(2, 6, 23, 0.84));
+  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
   padding: 20px;
 }
@@ -1059,6 +1100,7 @@ kbd {
   width: 100%;
   max-width: 560px;
   max-height: 92vh;
+  max-height: 92dvh;
   overflow-y: auto;
   background: rgba(15, 23, 42, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -2122,6 +2164,7 @@ body.pubg-lobby .overlay {
     rgba(4, 8, 18, 0.0) 73%,
     rgba(4, 8, 18, 0.62) 100%
   );
+  -webkit-backdrop-filter: none;
   backdrop-filter: none;
   padding: 0;
   pointer-events: none;
@@ -2131,6 +2174,7 @@ body.pubg-lobby .overlay {
 /* When top modal tab is open: crisp dimmed backdrop + click-outside closes modal */
 body.pubg-lobby.lobby-drawer-open .overlay {
   background: radial-gradient(circle at center, rgba(6, 11, 24, 0.62), rgba(2, 6, 16, 0.84));
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   pointer-events: auto;
   padding: max(68px, calc(env(safe-area-inset-top) + 58px)) 16px 18px;
@@ -2761,6 +2805,7 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
   }
   body.pubg-lobby .panel.drawer-open {
     max-height: calc(100vh - 60px);
+    max-height: calc(100dvh - 60px);
     padding: 0 14px 14px;
   }
   body.pubg-lobby .panel.drawer-open .modal-bar {
@@ -2800,12 +2845,14 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
     top: max(90px, calc(env(safe-area-inset-top) + 82px));
     width: 242px;
     max-height: calc(100vh - 150px);
+    max-height: calc(100dvh - 150px);
     padding: 8px;
   }
   body.pubg-lobby .panel:not(.drawer-open) .mp-browser-card {
     top: max(48px, calc(env(safe-area-inset-top) + 40px));
     width: 230px;
     max-height: calc(100vh - 64px);
+    max-height: calc(100dvh - 64px);
     padding: 8px;
   }
   body.pubg-lobby .panel:not(.drawer-open) .play-btn {
@@ -2815,6 +2862,86 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
   }
   body.pubg-lobby .panel:not(.drawer-open) .mp-status {
     display: none;
+  }
+}
+
+/* Portrait Smartphone Lobby Layout (e.g., iPhone Safari portrait fallback — zero overlap!) */
+@media (orientation: portrait) and (max-width: 768px) {
+  body.pubg-lobby .panel:not(.drawer-open) .panel-header {
+    top: max(10px, env(safe-area-inset-top));
+    left: 14px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .panel-header .title {
+    font-size: 20px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .logo-tag,
+  body.pubg-lobby .panel:not(.drawer-open) .summary-bar {
+    display: none;
+  }
+  body.pubg-lobby .menu-nav {
+    top: max(42px, calc(env(safe-area-inset-top) + 34px));
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 3px;
+    padding: 3px;
+  }
+  body.pubg-lobby .menu-tab {
+    padding: 7px 4px;
+    font-size: 9px;
+    gap: 0;
+  }
+  body.pubg-lobby .menu-tab .nav-ico {
+    display: none;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .game-mode-tabs {
+    top: max(90px, calc(env(safe-area-inset-top) + 82px));
+    left: 12px;
+    width: calc(100vw - 24px);
+  }
+  body.pubg-lobby .panel:not(.drawer-open) #diff-group,
+  body.pubg-lobby .panel:not(.drawer-open) #training-card {
+    top: auto;
+    bottom: max(96px, calc(env(safe-area-inset-bottom) + 90px));
+    left: 12px;
+    width: calc(100vw - 24px);
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .mp-create-card {
+    top: max(144px, calc(env(safe-area-inset-top) + 136px));
+    left: 12px;
+    width: calc(100vw - 24px);
+    max-height: 38dvh;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .mp-browser-card {
+    top: auto;
+    bottom: max(46px, calc(env(safe-area-inset-bottom) + 42px));
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-height: 30dvh;
+    min-height: 110px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .mp-room-pill {
+    top: max(144px, calc(env(safe-area-inset-top) + 136px));
+    left: 12px;
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 230px);
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .panel-footer {
+    left: 12px;
+    right: 12px;
+    bottom: max(36px, calc(env(safe-area-inset-bottom) + 32px));
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .play-btn {
+    width: 100%;
+  }
+  body.pubg-lobby.lobby-drawer-open .overlay {
+    padding: max(92px, calc(env(safe-area-inset-top) + 84px)) 10px 14px;
+  }
+  body.pubg-lobby .panel.drawer-open {
+    max-height: calc(100dvh - 108px);
+    padding: 0 14px 14px;
   }
 }
 
@@ -3728,14 +3855,6 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
   display: flex;
   gap: 10px;
   margin-top: 10px;
-}
-
-.footer-sub-actions:has(> :not(.hidden)) {
-  display: flex;
-}
-
-.footer-sub-actions:not(:has(> :not(.hidden))) {
-  display: none;
 }
 
 .secondary-btn {

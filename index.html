@@ -6,7 +6,9 @@
     <meta name="theme-color" content="#060b16" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="RIVALS 3D" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
     <link rel="manifest" href="/manifest.json" />
     <title>RIVALS 3D — 1v1 Arena FPS</title>
     <link rel="stylesheet" href="/src/style.css" />
@@ -272,8 +274,8 @@
       Qulayroq o'ynash uchun telefonni gorizontal aylantiring ↻
     </div>
 
-    <!-- Tap-to-enter / tap-to-resume Fullscreen + Landscape overlay on mobile -->
-    <button id="resume-landscape" class="resume-landscape hidden" type="button">
+    <!-- Tap-to-enter / tap-to-resume Fullscreen + Landscape overlay on mobile & iPhone Safari -->
+    <div id="resume-landscape" class="resume-landscape hidden" role="button" tabindex="0">
       <span class="rl-icon" aria-hidden="true">
         <svg viewBox="0 0 64 64" width="56" height="56" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
           <rect x="8" y="18" width="48" height="28" rx="6" />
@@ -285,7 +287,11 @@
       <span class="rl-title">RIVALS 3D</span>
       <span class="rl-pill">FULLSCREEN • LANDSCAPE</span>
       <span class="rl-sub">To'liq ekran va gorizontal rejim uchun ekranga teging</span>
-    </button>
+      <div class="rl-ios-tip hidden" id="rl-ios-tip">
+        Safari panelisiz to'liq ekran uchun: <strong>⬆ Ulashish</strong> → <strong>Bosh ekranga qo'shish</strong>
+      </div>
+      <span class="rl-skip hidden" id="rl-skip">Davom etish</span>
+    </div>
 
     <!-- Start / Pause / Match End Overlay -->
     <div id="overlay" class="overlay">

@@ -7,14 +7,26 @@ export class SoundEngine {
   public volume = 0.55;
 
   public unlock(): void {
-    if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
-      this.createNoiseBuffer();
-    }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        this.ctx = new AudioCtx();
+        this.createNoiseBuffer();
+      }
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      // iOS Safari reliably wakes WebAudio hardware only after starting a 1-sample buffer inside a gesture
+      const silent = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+      const src = this.ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore WebAudio restrictions in restricted environments
     }
   }
 
