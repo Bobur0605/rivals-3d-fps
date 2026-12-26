@@ -37,6 +37,7 @@ export type ServerMsg =
       maxPlayers: number;
       targetRounds: number;
       teamScores: [number, number];
+      round?: number;
       phase: RoomPhase;
       players: RoomPlayerInfo[];
     }
@@ -49,6 +50,7 @@ export type ServerMsg =
       maxPlayers: number;
       targetRounds: number;
       teamScores: [number, number];
+      round?: number;
       phase: RoomPhase;
       players: RoomPlayerInfo[];
     }

@@ -282,8 +282,8 @@ body {
 .bot-hp-fill {
   height: 100%;
   width: 100%;
-  background: linear-gradient(90deg, #ff5252 0%, #ff7043 60%, #ffb300 100%);
-  transition: width 0.08s ease-out;
+  background: linear-gradient(90deg, #00c853, #00e676);
+  transition: width 0.08s ease-out, background 0.14s ease-out;
 }
 
 .damage-layer {
@@ -3451,10 +3451,6 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
 .bot-label.ally .bot-hp-track {
   border-color: rgba(0, 229, 255, 0.65);
   box-shadow: 0 0 8px rgba(0, 229, 255, 0.35);
-}
-
-.bot-label.ally .bot-hp-fill {
-  background: linear-gradient(90deg, #0284c7, #00e5ff);
 }
 
 .mp-type-toggle {

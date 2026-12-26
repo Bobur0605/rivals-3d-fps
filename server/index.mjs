@@ -189,6 +189,7 @@ function broadcastRoomUpdate(room) {
     maxPlayers: MAX_PLAYERS,
     targetRounds: ONLINE_TARGET_ROUNDS,
     teamScores: [room.teamScores[0], room.teamScores[1]],
+    round: room.round,
     phase: room.phase,
     players: serializePlayers(room),
   });
@@ -374,6 +375,7 @@ function joinRoom(ws, room, name) {
     maxPlayers: MAX_PLAYERS,
     targetRounds: ONLINE_TARGET_ROUNDS,
     teamScores: [room.teamScores[0], room.teamScores[1]],
+    round: room.round,
     phase: room.phase,
     players: serializePlayers(room),
   });
@@ -536,7 +538,10 @@ wss.on('connection', (ws) => {
       room.round = 1;
       room.teamScores = [0, 0];
       for (const p of room.players) {
-        if (p) p.score = 0;
+        if (p) {
+          p.score = 0;
+          p.deaths = 0;
+        }
       }
       startRound(room);
       return;

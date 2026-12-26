@@ -684,8 +684,8 @@ export class RivalsGame {
         this.gameMode === 'online'
           ? this.roomPlayers.filter((p) => p.slot !== this.net.slot && p.team === this.myTeam).length
           : 0;
-      const team: 0 | 1 = this.gameMode === 'online' && this.net.roomCode ? this.myTeam : 0;
-      this.lobbyStage.setState(team, mateCount, this.primaryWeapon);
+      // Local squad always renders in ally blue in the lobby stage
+      this.lobbyStage.setState(0, mateCount, this.primaryWeapon);
     }
   }
 
@@ -1925,6 +1925,7 @@ export class RivalsGame {
       this.onlineRoomPhase = msg.phase;
       this.onlineTargetRounds = msg.targetRounds || 10;
       this.teamScores = [msg.teamScores[0], msg.teamScores[1]];
+      if (msg.round) this.roundNumber = msg.round;
       if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
         this.switchMap(msg.mapId, false);
       }
@@ -1935,6 +1936,17 @@ export class RivalsGame {
       this.refs.mpRoomLock.classList.toggle('hidden', !msg.locked);
       this.refs.pingCounter.classList.remove('hidden');
       this.syncRemotePlayers(msg.players);
+      if (msg.phase !== 'waiting') {
+        this.onlineMatchActive = true;
+        this.phase = msg.phase;
+        const me = msg.players.find((p) => p.slot === this.net.slot);
+        this.onlineSpectating = Boolean(me && !me.alive);
+        if (this.onlineSpectating) {
+          this.spectateDelayTimer = 0;
+          this.spectateSnapCam = true;
+          this.weapons.setViewVisible(false);
+        }
+      }
       this.updateRoomLobbyControls(msg.phase, msg.hostSlot, msg.players);
       this.updateMapSelectorVisibility();
       this.updateScoreboard();
@@ -1946,6 +1958,7 @@ export class RivalsGame {
       this.onlineRoomPhase = msg.phase;
       this.onlineTargetRounds = msg.targetRounds || 10;
       this.teamScores = [msg.teamScores[0], msg.teamScores[1]];
+      if (msg.round) this.roundNumber = msg.round;
       if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
         this.switchMap(msg.mapId, false);
       }
@@ -1986,6 +1999,7 @@ export class RivalsGame {
       this.syncRemotePlayers(msg.players);
       for (const [slot, rp] of this.remotePlayers.entries()) {
         rp.reset(this.getSpawnForSlot(slot));
+        rp.group.visible = true;
       }
 
       const mySpawn = this.getSpawnForSlot(this.net.slot);
@@ -2006,10 +2020,7 @@ export class RivalsGame {
       this.updateMapSelectorVisibility();
       this.updateHpHud();
       this.updateScoreboard();
-      // Hide respawn snap cleanly behind dark curtain while all players settle at spawn
-      if (this.isLocked) {
-        this.triggerRespawnCurtain(0.28);
-      }
+      this.clearRespawnCurtain();
       this.showBanner(
         this.onlineSpectating ? 'KUZATISH' : '3',
         this.onlineSpectating ? 'Keyingi raundda kirasiz' : `RAUND ${this.roundNumber}`,
@@ -2024,11 +2035,9 @@ export class RivalsGame {
       this.updateMapSelectorVisibility();
       this.audio.playCountdown(true);
       this.showBanner(this.onlineSpectating ? 'KUZATISH' : 'FIGHT!', '', 'win');
-      if (!this.onlineSpectating) {
-        setTimeout(() => {
-          if (this.phase === 'playing') this.hideBanner();
-        }, 550);
-      }
+      setTimeout(() => {
+        if (this.phase === 'playing') this.hideBanner();
+      }, this.onlineSpectating ? 950 : 550);
       return;
     }
 
@@ -2086,6 +2095,31 @@ export class RivalsGame {
     if (msg.type === 'player_killed') {
       if (msg.players) {
         this.roomPlayers = msg.players;
+        const meInfo = msg.players.find((p) => p.slot === this.net.slot);
+        if (meInfo) this.myTeam = meInfo.team;
+        // Keep every teammate/enemy alive & team state authoritatively synced for spectating!
+        for (const p of msg.players) {
+          if (p.slot === this.net.slot) continue;
+          let rp = this.remotePlayers.get(p.slot);
+          if (!rp) {
+            rp = new RemotePlayer();
+            rp.slot = p.slot;
+            rp.setArena(this.arena);
+            rp.reset(this.getSpawnForSlot(p.slot));
+            rp.group.visible = this.gameMode === 'online';
+            this.scene.add(rp.group);
+            this.remotePlayers.set(p.slot, rp);
+          }
+          rp.setTeamVisual(p.team, p.team === this.myTeam);
+          rp.displayName = p.name;
+          rp.hp = p.hp;
+          if (!p.alive && rp.alive) {
+            rp.markDead();
+          } else if (p.alive) {
+            rp.alive = true;
+            rp.group.visible = true;
+          }
+        }
       }
       const killerName = this.getPlayerNameBySlot(msg.killerSlot);
       const victimName = this.getPlayerNameBySlot(msg.victimSlot);
@@ -2093,7 +2127,7 @@ export class RivalsGame {
       this.pushKillFeedNames(killerName, victimName, localWon, msg.weapon, msg.headshot);
       if (msg.victimSlot === this.net.slot) {
         this.onlineSpectating = true;
-        this.spectateDelayTimer = 1.1;
+        this.spectateDelayTimer = 0.65;
         this.spectateSlot = null;
         this.spectateSnapCam = true;
         this.weapons.clearInput();
@@ -2511,9 +2545,7 @@ export class RivalsGame {
     this.lastCountdownInt = -1;
     this.updateHpHud();
     this.updateScoreboard();
-    if (this.isLocked) {
-      this.triggerRespawnCurtain(0.24);
-    }
+    this.clearRespawnCurtain();
     this.showBanner('3', `RAUND ${this.roundNumber}`, '');
   }
 
@@ -2545,9 +2577,11 @@ export class RivalsGame {
   };
 
   private readonly onSpectateMouseDown = (e: MouseEvent): void => {
-    if (!this.isLocked || this.useTouch()) return;
+    if (!this.isLocked) return;
     if (this.gameMode !== 'online' || !this.onlineMatchActive || !this.onlineSpectating) return;
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' && this.phase !== 'round_end') return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, .scoreboard, .tab-scoreboard')) return;
     if (e.button === 0) {
       this.cycleSpectateTarget(1);
     } else if (e.button === 2) {
@@ -2565,11 +2599,28 @@ export class RivalsGame {
     }
   }
 
+  private getHpColors(ratio: number): { bar: string; text: string; glow: string; border: string } {
+    const r = Math.max(0, Math.min(1, ratio));
+    // Smooth perceptual gradient: 100% emerald green (138°) -> 50% yellow (58°) -> 0% vivid red (0°)
+    const hue = Math.round(r * 138);
+    const hueStart = Math.max(0, hue - 12);
+    const sat = 88;
+    const light = 48 + (1 - Math.abs(r - 0.5) * 2) * 6;
+    return {
+      bar: `linear-gradient(90deg, hsl(${hueStart}, ${sat}%, ${Math.round(light - 6)}%), hsl(${hue}, ${sat}%, ${Math.round(light)}%))`,
+      text: `hsl(${hue}, 92%, 58%)`,
+      glow: `hsla(${hue}, 92%, 52%, 0.48)`,
+      border: `hsla(${hue}, 88%, 54%, 0.45)`,
+    };
+  }
+
   private renderTabScoreboard(): void {
+    const myT = this.myTeam;
+    const enemyT: 0 | 1 = myT === 0 ? 1 : 0;
     this.refs.tabSbMap.textContent = MAP_NAMES[this.currentMapId];
     this.refs.tabSbRound.textContent = `RAUND ${this.roundNumber} • ${this.onlineTargetRounds} GACHA`;
-    this.refs.tabSbBlueScore.textContent = String(this.teamScores[0]);
-    this.refs.tabSbRedScore.textContent = String(this.teamScores[1]);
+    this.refs.tabSbBlueScore.textContent = String(this.teamScores[myT]);
+    this.refs.tabSbRedScore.textContent = String(this.teamScores[enemyT]);
     this.refs.tabSbHint.textContent = this.tabBoardToggled
       ? 'Yopish uchun ekranga teging'
       : "TAB tugmasini qo'yib yuborish — yopish";
@@ -2592,18 +2643,21 @@ export class RivalsGame {
         const row = document.createElement('div');
         row.className = `tab-sb-row${isMe ? ' me' : ''}${p.alive ? '' : ' dead'}`;
         const label = `${isHost ? '★ ' : ''}${p.name}${isMe ? ' (SIZ)' : ''}`;
-        const statusTxt = p.alive ? `${Math.max(0, Math.round(p.hp))} HP` : "O'LGAN";
+        const hpNum = Math.max(0, Math.round(p.hp));
+        const hpStyle = p.alive ? ` style="color:${this.getHpColors(hpNum / 100).text}"` : '';
+        const statusTxt = p.alive ? `${hpNum} HP` : "O'LGAN";
         row.innerHTML =
           `<span class="tsb-name"><span class="tsb-dot"></span>${this.escapeHtml(label)}</span>` +
           `<span class="tsb-num tsb-kill">${p.score}</span>` +
           `<span class="tsb-num tsb-death">${p.deaths ?? 0}</span>` +
-          `<span class="tsb-st">${statusTxt}</span>`;
+          `<span class="tsb-st"${hpStyle}>${statusTxt}</span>`;
         container.appendChild(row);
       }
     };
 
-    renderTeam(0, this.refs.tabSbBlueRows);
-    renderTeam(1, this.refs.tabSbRedRows);
+    // Always display YOUR team in the left blue column and ENEMY team in the right red column!
+    renderTeam(myT, this.refs.tabSbBlueRows);
+    renderTeam(enemyT, this.refs.tabSbRedRows);
   }
 
   private getAliveTeammates(): RemotePlayer[] {
@@ -2664,8 +2718,13 @@ export class RivalsGame {
     const hpInt = Math.max(0, Math.round(target.hp));
     if (this.lastSpectateHp !== hpInt) {
       this.lastSpectateHp = hpInt;
+      const ratio = hpInt / target.maxHp;
+      const cols = this.getHpColors(ratio);
       this.refs.spectateHpVal.textContent = `${hpInt} HP`;
-      this.refs.spectateHpFill.style.width = `${Math.round((hpInt / target.maxHp) * 100)}%`;
+      this.refs.spectateHpVal.style.color = cols.text;
+      this.refs.spectateHpFill.style.width = `${Math.round(ratio * 100)}%`;
+      this.refs.spectateHpFill.style.background = cols.bar;
+      this.refs.spectateHpFill.style.boxShadow = `0 0 10px ${cols.glow}`;
     }
     this.refs.spectateHint.textContent =
       mates.length > 1 ? 'LMB: Keyingi jamoadosh' : 'Yagona tirik jamoadosh';
@@ -2715,27 +2774,11 @@ export class RivalsGame {
       this.spectateLookPos.lerp(desiredLook, blend);
     }
 
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, this.player.baseFov, 1 - Math.exp(-10 * dt));
+    this.camera.updateProjectionMatrix();
     this.camera.position.copy(this.spectateCamPos);
     this.camera.lookAt(this.spectateLookPos);
     return target;
-  }
-
-  private triggerRespawnCurtain(hideSeconds = 0.28): void {
-    this.respawnHideTimer = hideSeconds;
-    this.refs.roundFade.classList.add('instant');
-    // Force layout flush so opacity: 1 snaps immediately before next paint
-    void this.refs.roundFade.offsetWidth;
-
-    // Hide all character models & labels during spawn reset so respawn is never visible
-    this.weapons.setViewVisible(false);
-    this.bot.group.visible = false;
-    this.refs.botLabel.classList.add('hidden');
-    for (const rp of this.remotePlayers.values()) {
-      rp.group.visible = false;
-    }
-    for (const entry of this.remoteLabels.values()) {
-      entry.root.classList.add('hidden');
-    }
   }
 
   private clearRespawnCurtain(): void {
@@ -2970,11 +3013,13 @@ export class RivalsGame {
       return;
     }
     if (this.gameMode === 'online' && this.net.roomCode) {
-      this.refs.sbLeftName.textContent = "KO'K";
-      this.refs.sbRightName.textContent = 'QIZIL';
+      const myT = this.myTeam;
+      const enemyT: 0 | 1 = myT === 0 ? 1 : 0;
+      this.refs.sbLeftName.textContent = 'SIZNING';
+      this.refs.sbRightName.textContent = 'RAQIB';
       this.refs.sbTarget.textContent = `${this.onlineTargetRounds} GACHA`;
-      this.refs.playerScore.textContent = String(this.teamScores[0]);
-      this.refs.botScore.textContent = String(this.teamScores[1]);
+      this.refs.playerScore.textContent = String(this.teamScores[myT]);
+      this.refs.botScore.textContent = String(this.teamScores[enemyT]);
     } else {
       this.refs.sbLeftName.textContent = 'SIZ';
       this.refs.sbRightName.textContent = 'BOT';
@@ -2986,9 +3031,15 @@ export class RivalsGame {
   }
 
   private updateHpHud(): void {
-    const pct = Math.max(0, (this.playerHp / this.playerMaxHp) * 100);
+    const ratio = Math.max(0, Math.min(1, this.playerHp / this.playerMaxHp));
+    const pct = ratio * 100;
+    const cols = this.getHpColors(ratio);
     this.refs.hpValue.textContent = String(this.playerHp);
+    this.refs.hpValue.style.color = cols.text;
+    this.refs.hpValue.style.textShadow = `0 0 10px ${cols.glow}`;
     this.refs.hpFill.style.width = `${pct}%`;
+    this.refs.hpFill.style.background = cols.bar;
+    this.refs.hpFill.style.boxShadow = `0 0 12px ${cols.glow}`;
     const low = this.playerHp <= 30;
     this.refs.hpValue.classList.toggle('low', low);
     this.refs.hpFill.classList.toggle('low', low);
@@ -3298,8 +3349,17 @@ export class RivalsGame {
         this.player.setTouchMove(this.touch.moveX, this.touch.moveY, this.touch.sprint);
       }
 
+      const willSpectate =
+        isOnline &&
+        this.onlineSpectating &&
+        this.spectateDelayTimer <= 0 &&
+        (this.phase === 'playing' || this.phase === 'round_end') &&
+        this.getAliveTeammates().length > 0;
+
       this.gyro.update(dt);
-      const hudState = this.player.update(dt, playerCanMove);
+      const hudState = willSpectate
+        ? { moveState: 'idle' as MoveState, speed: 0, grounded: true, sliding: false }
+        : this.player.update(dt, playerCanMove);
       const weaponHud = this.weapons.update(dt, combatActive, hudState.speed);
 
       let spectatedMate: RemotePlayer | null = null;
@@ -3554,7 +3614,9 @@ export class RivalsGame {
         const hpPct = Math.round(Math.max(0, (rp.hp / rp.maxHp) * 100));
         if (entry.lastHp !== hpPct) {
           entry.lastHp = hpPct;
+          const cols = this.getHpColors(hpPct / 100);
           entry.fillEl.style.width = `${hpPct}%`;
+          entry.fillEl.style.background = cols.bar;
         }
       }
       return;
@@ -3596,7 +3658,9 @@ export class RivalsGame {
     const hpPct = Math.round(Math.max(0, (hp / maxHp) * 100));
     if (this.lastBotHpPct !== hpPct) {
       this.lastBotHpPct = hpPct;
+      const cols = this.getHpColors(hpPct / 100);
       this.refs.botHpFill.style.width = `${hpPct}%`;
+      this.refs.botHpFill.style.background = cols.bar;
     }
   }
 

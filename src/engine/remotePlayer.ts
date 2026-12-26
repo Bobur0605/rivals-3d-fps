@@ -180,7 +180,8 @@ export class RemotePlayer {
   public setTeamVisual(team: 0 | 1, isTeammate: boolean): void {
     this.team = team;
     this.isTeammate = isTeammate;
-    const isBlue = team === 0;
+    // Relative team colors: teammates ALWAYS look blue, enemies ALWAYS look red for BOTH teams!
+    const isBlue = isTeammate;
     const plateCol = isBlue ? 0x0ea5e9 : 0xf43f5e;
     const helmetCol = isBlue ? 0x0284c7 : 0xe11d48;
     const armCol = isBlue ? 0x0369a1 : 0xbe123c;
