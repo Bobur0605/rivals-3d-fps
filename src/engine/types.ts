@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 
 export type MapId = 'arena' | 'docks' | 'crossroads' | 'big_arena' | 'sky_citadel' | 'neon_bazaar';
+export type SurfaceMaterial = 'metal' | 'concrete' | 'wood';
 
 export interface MapAtmosphere {
   skyTop: string;
@@ -35,6 +36,7 @@ export interface BoxCollider {
   maxY: number;
   minZ: number;
   maxZ: number;
+  material?: SurfaceMaterial;
 }
 
 export interface RampSurface {
@@ -47,6 +49,7 @@ export interface RampSurface {
   highY: number;
   /** +1 means height increases toward +axis; -1 means height increases toward -axis */
   direction: 1 | -1;
+  material?: SurfaceMaterial;
 }
 
 export interface JumpPad {
@@ -76,6 +79,7 @@ export interface ArenaData {
   radarFeatures: RadarRect[];
   atmosphere: MapAtmosphere;
   group: THREE.Group;
+  floorMaterial: SurfaceMaterial;
   colliders: BoxCollider[];
   ramps: RampSurface[];
   jumpPads: JumpPad[];

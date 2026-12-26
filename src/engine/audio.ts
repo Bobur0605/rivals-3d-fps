@@ -1,3 +1,5 @@
+import type { SurfaceMaterial } from './types';
+
 /**
  * Procedural Web Audio API sound effects (zero external assets required).
  */
@@ -184,6 +186,30 @@ export class SoundEngine {
   public playBotShot(): void {
     this.playNoise(0.085, 'bandpass', 1200, 380, 0.18);
     this.playTone('square', 170, 65, 0.06, 0.09);
+  }
+
+  public playSurfaceImpact(material: SurfaceMaterial, distance = 12): void {
+    const atten = Math.min(1, Math.max(0.12, 1 / (1 + Math.max(0, distance) * 0.055)));
+    const jitter = 0.9 + Math.random() * 0.22;
+
+    if (material === 'metal') {
+      // Crisp metallic ping + subtle ricochet overtone
+      this.playTone('sine', 2650 * jitter, 1780 * jitter, 0.09, 0.14 * atten);
+      this.playTone('triangle', 3920 * jitter, 2400 * jitter, 0.065, 0.075 * atten);
+      this.playNoise(0.032, 'highpass', 3200, 1800, 0.09 * atten);
+      return;
+    }
+
+    if (material === 'wood') {
+      // Hollow woody knock + brief splinter snap
+      this.playTone('triangle', 520 * jitter, 210 * jitter, 0.065, 0.17 * atten);
+      this.playNoise(0.048, 'bandpass', 1750 * jitter, 680, 0.13 * atten);
+      return;
+    }
+
+    // Concrete: dry stone crack + heavy gritty thud
+    this.playNoise(0.068, 'bandpass', 1150 * jitter, 260, 0.16 * atten);
+    this.playTone('sine', 165 * jitter, 58, 0.065, 0.15 * atten);
   }
 
   public playCountdown(go: boolean): void {

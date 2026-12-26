@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { sampleRampHeight } from './arena';
-import type { BoxCollider, RampSurface } from './types';
+import type { BoxCollider, RampSurface, SurfaceMaterial } from './types';
 
 export interface RayHit {
   distance: number;
   point: THREE.Vector3;
   normal: THREE.Vector3;
+  material: SurfaceMaterial;
 }
 
 /**
@@ -94,6 +95,7 @@ export function raycastBox(
     distance: tMin,
     point: origin.clone().addScaledVector(dir, tMin),
     normal: hitNormal,
+    material: box.material ?? 'concrete',
   };
 }
 
@@ -134,6 +136,7 @@ function raycastTriangle(
     distance: t,
     point: origin.clone().addScaledVector(dir, t),
     normal,
+    material: 'concrete',
   };
 }
 
@@ -196,6 +199,9 @@ function raycastRamp(
     checkTri(p01b, p11b, p01t);
   }
 
+  if (best) {
+    best.material = ramp.material ?? 'metal';
+  }
   return best;
 }
 
@@ -207,7 +213,8 @@ export function raycastWorld(
   dir: THREE.Vector3,
   maxDist: number,
   colliders: BoxCollider[],
-  ramps: RampSurface[]
+  ramps: RampSurface[],
+  floorMaterial: SurfaceMaterial = 'concrete'
 ): RayHit | null {
   let closest: RayHit | null = null;
 
@@ -219,6 +226,7 @@ export function raycastWorld(
         distance: t,
         point: origin.clone().addScaledVector(dir, t),
         normal: new THREE.Vector3(0, 1, 0),
+        material: floorMaterial,
       };
     }
   }

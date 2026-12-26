@@ -498,7 +498,14 @@ export class WeaponManager {
       dir.z += (Math.random() - 0.5) * 2 * spread;
       dir.normalize();
 
-      const worldHit = raycastWorld(camOrigin, dir, def.range, this.arena.colliders, this.arena.ramps);
+      const worldHit = raycastWorld(
+        camOrigin,
+        dir,
+        def.range,
+        this.arena.colliders,
+        this.arena.ramps,
+        this.arena.floorMaterial
+      );
       let bestDist = worldHit ? worldHit.distance : def.range;
       let hitTarget: CombatTarget | null = null;
       let bestHit: { hit: RayHit; headshot: boolean } | null = null;
@@ -519,10 +526,34 @@ export class WeaponManager {
           ? worldHit.point
           : camOrigin.clone().addScaledVector(dir, def.range);
 
-      const tracerStart = this.scoped ? camOrigin.clone().addScaledVector(dir, 1.1).add(new THREE.Vector3(0, -0.08, 0)) : muzzleWorld;
+      const tracerStart = this.scoped
+        ? camOrigin.clone().addScaledVector(dir, 1.1).add(new THREE.Vector3(0, -0.08, 0))
+        : muzzleWorld;
       const tracerThickness = def.id === 'sniper' ? 0.055 : 0.028;
       const tracerLife = def.id === 'sniper' ? 0.22 : 0.08;
-      this.effects.spawnTracer(tracerStart, tracerEnd, def.tracerColor, tracerThickness, tracerLife);
+
+      const worldImpact = !bestHit && worldHit ? worldHit : null;
+      const playImpactSfx = i === 0 || (def.id === 'shotgun' && i === 3);
+      const impactIntensity = def.id === 'sniper' ? 1.3 : def.id === 'shotgun' ? 0.62 : 1.0;
+
+      this.effects.spawnTracer(tracerStart, tracerEnd, def.tracerColor, tracerThickness, tracerLife, {
+        weapon: def.id,
+        muzzlePuff: i === 0,
+        onArrive: worldImpact
+          ? () => {
+              this.effects.spawnSurfaceImpact(
+                worldImpact.point,
+                worldImpact.normal,
+                worldImpact.material,
+                dir,
+                impactIntensity
+              );
+              if (playImpactSfx) {
+                this.audio.playSurfaceImpact(worldImpact.material, camOrigin.distanceTo(worldImpact.point));
+              }
+            }
+          : undefined,
+      });
       this.onLocalShot?.(tracerStart, tracerEnd, def.tracerColor, tracerThickness, tracerLife, def.id);
 
       if (bestHit && hitTarget) {
@@ -543,9 +574,7 @@ export class WeaponManager {
             worldPos: bestHit.hit.point.clone(),
           });
         }
-        this.effects.spawnSparks(bestHit.hit.point, bestHit.hit.normal, bestHit.headshot ? 0xfacc15 : 0xf87171, 4, 6);
-      } else if (worldHit) {
-        this.effects.spawnSparks(worldHit.point, worldHit.normal, 0xfde68a, def.id === 'shotgun' ? 2 : 5, 6);
+        this.effects.spawnSparks(bestHit.hit.point, bestHit.hit.normal, bestHit.headshot ? 0xfacc15 : 0xf87171, 5, 6.8);
       }
     }
 

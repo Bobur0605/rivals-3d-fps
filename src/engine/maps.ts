@@ -11,7 +11,7 @@ import {
   createRampTexture,
   createWoodDeckTexture,
 } from './textures';
-import type { ArenaData, BoxCollider, JumpPad, MapId, RadarRect, RampSurface } from './types';
+import type { ArenaData, BoxCollider, JumpPad, MapId, RadarRect, RampSurface, SurfaceMaterial } from './types';
 
 export const MAP_ORDER: MapId[] = ['arena', 'docks', 'crossroads', 'big_arena', 'sky_citadel', 'neon_bazaar'];
 
@@ -41,9 +41,10 @@ interface BuilderHelpers {
     h: number,
     d: number,
     mat: THREE.Material,
-    castShadow?: boolean
+    castShadow?: boolean,
+    surface?: SurfaceMaterial
   ) => THREE.Mesh;
-  addRamp: (ramp: RampSurface, mat?: THREE.Material) => void;
+  addRamp: (ramp: RampSurface, mat?: THREE.Material, surface?: SurfaceMaterial) => void;
   addTrim: (cx: number, y: number, cz: number, w: number, h: number, d: number, color: number) => void;
   addJumpPad: (x: number, z: number, boostY?: number, y?: number, color?: number) => void;
   makeUpdate: (extra?: (dt: number, elapsed: number) => void) => (dt: number, elapsed: number) => void;
@@ -69,6 +70,17 @@ function createHelpers(): BuilderHelpers {
     metalness: 0.6,
   });
 
+  const inferSurfaceFromMaterial = (mat: THREE.Material): SurfaceMaterial => {
+    const tagged = (mat.userData as { surface?: SurfaceMaterial } | undefined)?.surface;
+    if (tagged) return tagged;
+    const std = mat as THREE.MeshStandardMaterial;
+    if (std && typeof std.metalness === 'number') {
+      if (std.metalness >= 0.3) return 'metal';
+      if (std.metalness <= 0.1 && (std.roughness ?? 0.5) >= 0.55) return 'wood';
+    }
+    return 'concrete';
+  };
+
   const addBox = (
     cx: number,
     minY: number,
@@ -77,7 +89,8 @@ function createHelpers(): BuilderHelpers {
     h: number,
     d: number,
     mat: THREE.Material,
-    castShadow = true
+    castShadow = true,
+    surface?: SurfaceMaterial
   ) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     mesh.position.set(cx, minY + h / 2, cz);
@@ -92,12 +105,13 @@ function createHelpers(): BuilderHelpers {
       maxY: minY + h,
       minZ: cz - d / 2,
       maxZ: cz + d / 2,
+      material: surface ?? inferSurfaceFromMaterial(mat),
     });
     return mesh;
   };
 
-  const addRamp = (ramp: RampSurface, mat: THREE.Material = defaultRampMat) => {
-    ramps.push(ramp);
+  const addRamp = (ramp: RampSurface, mat: THREE.Material = defaultRampMat, surface: SurfaceMaterial = 'metal') => {
+    ramps.push({ ...ramp, material: ramp.material ?? surface });
     const mesh = new THREE.Mesh(buildWedgeGeometry(ramp), mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -216,6 +230,13 @@ function buildDocks(): ArenaData {
   const crateMat = new THREE.MeshStandardMaterial({ map: createCrateTexture('#eab308', '#a16207'), bumpMap: panelBump, bumpScale: 0.065, roughness: 0.58, metalness: 0.1 });
   const concreteMat = new THREE.MeshStandardMaterial({ map: createBlockTexture('#64748b', '#475569'), bumpMap: panelBump, bumpScale: 0.06, roughness: 0.62, metalness: 0.14 });
   const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.65 });
+  cRed.userData.surface = 'metal';
+  cTeal.userData.surface = 'metal';
+  cOrange.userData.surface = 'metal';
+  cNavy.userData.surface = 'metal';
+  railMat.userData.surface = 'metal';
+  crateMat.userData.surface = 'wood';
+  concreteMat.userData.surface = 'concrete';
 
   // Surrounding ocean water
   const ocean = new THREE.Mesh(new THREE.PlaneGeometry(360, 360), waterMat);
@@ -324,6 +345,7 @@ function buildDocks(): ArenaData {
       sunPos: [-48, 38, 34],
     },
     group: h.group,
+    floorMaterial: 'wood',
     colliders: h.colliders,
     ramps: h.ramps,
     jumpPads: h.jumpPads,
@@ -378,6 +400,12 @@ function buildCrossroads(): ArenaData {
   const houseRed = new THREE.MeshStandardMaterial({ map: createBlockTexture('#ef4444', '#b91c1c'), bumpMap: panelBump, bumpScale: 0.05, roughness: 0.48, metalness: 0.16 });
   const houseGreen = new THREE.MeshStandardMaterial({ map: createBlockTexture('#10b981', '#047857'), bumpMap: panelBump, bumpScale: 0.05, roughness: 0.48, metalness: 0.16 });
   const houseYellow = new THREE.MeshStandardMaterial({ map: createBlockTexture('#f59e0b', '#d97706'), bumpMap: panelBump, bumpScale: 0.05, roughness: 0.48, metalness: 0.16 });
+  stoneMat.userData.surface = 'concrete';
+  darkStone.userData.surface = 'concrete';
+  houseBlue.userData.surface = 'wood';
+  houseRed.userData.surface = 'wood';
+  houseGreen.userData.surface = 'wood';
+  houseYellow.userData.surface = 'wood';
 
   // Green studded grass base
   const floor = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 2, 1, halfL * 2 + 2), grassMat);
@@ -489,6 +517,7 @@ function buildCrossroads(): ArenaData {
       sunPos: [32, 62, 22],
     },
     group: h.group,
+    floorMaterial: 'concrete',
     colliders: h.colliders,
     ramps: h.ramps,
     jumpPads: h.jumpPads,
@@ -530,6 +559,12 @@ function buildBigArena(): ArenaData {
   const concrete = new THREE.MeshStandardMaterial({ map: createBlockTexture('#64748b', '#475569'), bumpMap: panelBump, bumpScale: 0.06, roughness: 0.58, metalness: 0.16 });
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.32, metalness: 0.65 });
   const yellowCrate = new THREE.MeshStandardMaterial({ map: createCrateTexture('#f59e0b', '#b45309'), bumpMap: panelBump, bumpScale: 0.065, roughness: 0.52, metalness: 0.14 });
+  deckMat.userData.surface = 'metal';
+  darkMetal.userData.surface = 'metal';
+  yellowCrate.userData.surface = 'wood';
+  concrete.userData.surface = 'concrete';
+  wallBlue.userData.surface = 'concrete';
+  wallRed.userData.surface = 'concrete';
 
   // Stadium floor
   const floor = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 2, 1, halfL * 2 + 2), floorMat);
@@ -647,6 +682,7 @@ function buildBigArena(): ArenaData {
       sunPos: [44, 72, 34],
     },
     group: h.group,
+    floorMaterial: 'concrete',
     colliders: h.colliders,
     ramps: h.ramps,
     jumpPads: h.jumpPads,
@@ -696,6 +732,9 @@ function buildSkyCitadel(): ArenaData {
     roughness: 0.22,
     metalness: 0.88,
   });
+  marbleBlock.userData.surface = 'concrete';
+  azureStone.userData.surface = 'concrete';
+  goldMat.userData.surface = 'metal';
   const skyGlassMat = new THREE.MeshStandardMaterial({
     color: 0xbae6fd,
     transparent: true,
@@ -884,6 +923,7 @@ function buildSkyCitadel(): ArenaData {
       sunPos: [38, 64, 24],
     },
     group: h.group,
+    floorMaterial: 'concrete',
     colliders: h.colliders,
     ramps: h.ramps,
     jumpPads: h.jumpPads,
@@ -949,6 +989,10 @@ function buildNeonBazaar(): ArenaData {
     roughness: 0.3,
     metalness: 0.52,
   });
+  catwalkMat.userData.surface = 'metal';
+  obsidian.userData.surface = 'metal';
+  stallPink.userData.surface = 'wood';
+  stallCyan.userData.surface = 'wood';
   const pinkGlow = new THREE.MeshStandardMaterial({
     color: 0xf472b6,
     emissive: 0xec4899,
@@ -1118,6 +1162,7 @@ function buildNeonBazaar(): ArenaData {
       sunPos: [-36, 48, 30],
     },
     group: h.group,
+    floorMaterial: 'concrete',
     colliders: h.colliders,
     ramps: h.ramps,
     jumpPads: h.jumpPads,

@@ -7,7 +7,7 @@ import {
   createLightBeamTexture,
   createRampTexture,
 } from './textures';
-import type { ArenaData, BoxCollider, JumpPad, RampSurface } from './types';
+import type { ArenaData, BoxCollider, JumpPad, RampSurface, SurfaceMaterial } from './types';
 
 export const ARENA_HALF_W = 28; // X: -28..28
 export const ARENA_HALF_L = 38; // Z: -38..38
@@ -238,13 +238,22 @@ export function buildArena(): ArenaData {
     h: number,
     d: number,
     mat: THREE.Material,
-    castShadow = true
+    castShadow = true,
+    surface?: SurfaceMaterial
   ) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     mesh.position.set(cx, minY + h / 2, cz);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     group.add(mesh);
+
+    const resolvedSurface: SurfaceMaterial =
+      surface ??
+      (mat === woodCrateMat || mat === yellowCrateMat
+        ? 'wood'
+        : mat === centerPlatMat || mat === sideWalkMat || mat === darkTrimMat
+          ? 'metal'
+          : 'concrete');
 
     colliders.push({
       minX: cx - w / 2,
@@ -253,12 +262,13 @@ export function buildArena(): ArenaData {
       maxY: minY + h,
       minZ: cz - d / 2,
       maxZ: cz + d / 2,
+      material: resolvedSurface,
     });
     return mesh;
   };
 
-  const addRamp = (ramp: RampSurface, mat: THREE.Material = rampMat) => {
-    ramps.push(ramp);
+  const addRamp = (ramp: RampSurface, mat: THREE.Material = rampMat, surface: SurfaceMaterial = 'metal') => {
+    ramps.push({ ...ramp, material: ramp.material ?? surface });
     const mesh = new THREE.Mesh(buildWedgeGeometry(ramp), mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -544,6 +554,7 @@ export function buildArena(): ArenaData {
       sunPos: [36, 58, 28],
     },
     group,
+    floorMaterial: 'concrete',
     colliders,
     ramps,
     jumpPads,

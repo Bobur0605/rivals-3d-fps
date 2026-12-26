@@ -2645,13 +2645,44 @@ export class RivalsGame {
       this.remoteAlertTimers.set(msg.slot, 0.55);
       this.botAlertTimer = 0.55;
       this.audio.playBotShot();
-      this.effects.spawnTracer(
-        new THREE.Vector3(msg.from[0], msg.from[1], msg.from[2]),
-        new THREE.Vector3(msg.to[0], msg.to[1], msg.to[2]),
-        msg.color,
-        msg.thickness,
-        msg.life
-      );
+      const fromVec = new THREE.Vector3(msg.from[0], msg.from[1], msg.from[2]);
+      const toVec = new THREE.Vector3(msg.to[0], msg.to[1], msg.to[2]);
+      const shotDelta = new THREE.Vector3().subVectors(toVec, fromVec);
+      const shotDist = shotDelta.length();
+      let remoteSurfaceHit: ReturnType<typeof raycastWorld> = null;
+      if (shotDist > 0.2) {
+        const shotDir = shotDelta.clone().divideScalar(shotDist);
+        const wHit = raycastWorld(
+          fromVec,
+          shotDir,
+          shotDist + 0.35,
+          this.arena.colliders,
+          this.arena.ramps,
+          this.arena.floorMaterial
+        );
+        if (wHit && Math.abs(wHit.distance - shotDist) < 0.7) {
+          remoteSurfaceHit = wHit;
+        }
+      }
+      this.effects.spawnTracer(fromVec, toVec, msg.color, msg.thickness, msg.life, {
+        weapon: msg.weapon,
+        onArrive: remoteSurfaceHit
+          ? () => {
+              const sDir = shotDelta.lengthSq() > 0.01 ? shotDelta.clone().normalize() : undefined;
+              this.effects.spawnSurfaceImpact(
+                remoteSurfaceHit.point,
+                remoteSurfaceHit.normal,
+                remoteSurfaceHit.material,
+                sDir,
+                msg.weapon === 'sniper' ? 1.15 : 0.78
+              );
+              this.audio.playSurfaceImpact(
+                remoteSurfaceHit.material,
+                this.camera.position.distanceTo(remoteSurfaceHit.point)
+              );
+            }
+          : undefined,
+      });
       return;
     }
 
@@ -3842,7 +3873,7 @@ export class RivalsGame {
     this.elapsed += dt;
 
     this.arena.update(dt, this.elapsed);
-    this.effects.update(dt);
+    this.effects.update(dt, this.camera);
     this.ambientMotes.rotation.y = this.elapsed * 0.015;
     this.ambientMotes.position.y = Math.sin(this.elapsed * 0.45) * 0.35;
 
@@ -4012,20 +4043,40 @@ export class RivalsGame {
           this.player.position,
           this.player.getEyeY(),
           this.player.velocity,
-          combatActive
+          combatActive,
+          this.weapons.getGrenadePositions()
         );
         if (botShot) {
           this.botAlertTimer = 0.55;
           this.audio.playBotShot();
+          const shotDir = new THREE.Vector3().subVectors(botShot.to, botShot.from).normalize();
+          const botWallHit = !botShot.hitPlayer ? botShot.worldHit : null;
           this.effects.spawnTracer(
             botShot.from,
             botShot.to,
             botShot.headshot ? 0xfde047 : 0xf87171,
             botShot.headshot ? 0.044 : 0.032,
-            0.11
+            0.11,
+            {
+              weapon: 'bot',
+              onArrive: botWallHit
+                ? () => {
+                    this.effects.spawnSurfaceImpact(
+                      botWallHit.point,
+                      botWallHit.normal,
+                      botWallHit.material,
+                      shotDir,
+                      0.9
+                    );
+                    this.audio.playSurfaceImpact(
+                      botWallHit.material,
+                      this.camera.position.distanceTo(botWallHit.point)
+                    );
+                  }
+                : undefined,
+            }
           );
           if (botShot.hitPlayer) {
-            const shotDir = new THREE.Vector3().subVectors(botShot.to, botShot.from).normalize();
             this.damagePlayer(botShot.damage, botShot.headshot, this.bot.position, shotDir);
           }
         }
