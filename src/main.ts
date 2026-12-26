@@ -16,6 +16,8 @@ new RivalsGame(canvas, {
   statDamage: document.getElementById('stat-damage')!,
   diffSelector: document.getElementById('diff-selector')!,
   diffGroup: document.getElementById('diff-group')!,
+  trainingCard: document.getElementById('training-card')!,
+  trainingTargetsBtn: document.getElementById('training-targets-btn') as HTMLButtonElement,
   menuNav: document.getElementById('menu-nav')!,
   modalTitle: document.getElementById('modal-title')!,
   modalCloseBtn: document.getElementById('modal-close-btn') as HTMLButtonElement,

@@ -24,6 +24,7 @@ import {
 } from './settings';
 import { createSkyTexture } from './textures';
 import { detectTouchDevice, TouchController, type TouchRefs } from './touch';
+import { TrainingRange } from './trainingTargets';
 import type { ArenaData, MapId, MoveState } from './types';
 import { DIFFICULTIES, WEAPON_ORDER, WEAPONS, type Difficulty, type WeaponId } from './weapons/config';
 import { WeaponManager, type DamageEvent } from './weapons/manager';
@@ -56,6 +57,8 @@ export interface GameHudRefs {
   statDamage: HTMLElement;
   diffSelector: HTMLElement;
   diffGroup: HTMLElement;
+  trainingCard: HTMLElement;
+  trainingTargetsBtn: HTMLButtonElement;
   menuNav: HTMLElement;
   modalTitle: HTMLElement;
   modalCloseBtn: HTMLButtonElement;
@@ -209,6 +212,7 @@ export class RivalsGame {
   private readonly effects: EffectsManager;
   private readonly player: PlayerController;
   private readonly bot: RivalBot;
+  private readonly trainingRange: TrainingRange;
   private readonly lobbyStage: LobbyStage;
   private readonly remotePlayers = new Map<number, RemotePlayer>();
   private readonly remoteAlertTimers = new Map<number, number>();
@@ -250,7 +254,10 @@ export class RivalsGame {
 
   private readonly slotEls = {} as Record<WeaponId, { root: HTMLElement; ammo: HTMLElement; key: HTMLElement }>;
 
-  private gameMode: 'bot' | 'online' = 'bot';
+  private gameMode: 'bot' | 'training' | 'online' = 'bot';
+  private trainingTargetsEnabled = true;
+  private trainingKills = 0;
+  private trainingHealTimer = 0;
   private onlineMatchActive = false;
   private netSendTimer = 0;
   private opponentName = 'RAQIB';
@@ -380,6 +387,10 @@ export class RivalsGame {
 
     this.bot = new RivalBot(this.arena);
     this.scene.add(this.bot.group);
+
+    this.trainingRange = new TrainingRange();
+    this.trainingRange.placeForArena(this.arena);
+    this.scene.add(this.trainingRange.group);
 
     this.lobbyStage = new LobbyStage();
     this.scene.add(this.lobbyStage.group);
@@ -611,6 +622,7 @@ export class RivalsGame {
     }
 
     this.lobbyStage.group.visible = isMenu;
+    this.trainingRange.setVisible(!isMenu && this.gameMode === 'training' && this.trainingTargetsEnabled);
     if (isMenu) {
       this.weapons.setViewVisible(false);
       const mateCount =
@@ -956,8 +968,12 @@ export class RivalsGame {
 
     this.player.setArena(this.arena);
     this.bot.setArena(this.arena);
+    this.trainingRange.placeForArena(this.arena);
     for (const rp of this.remotePlayers.values()) rp.setArena(this.arena);
     this.weapons.setArena(this.arena);
+    if (this.gameMode === 'training') {
+      this.weapons.setTargets(this.trainingTargetsEnabled ? this.trainingRange.targets : []);
+    }
     this.radar.setArena(this.arena);
 
     this.player.respawn(this.getSpawnForSlot(this.gameMode === 'online' ? this.net.slot : 0));
@@ -1271,18 +1287,33 @@ export class RivalsGame {
         if (this.gameMode === 'online' && this.net.roomCode) {
           this.net.send({ type: 'set_map', mapId: m });
         } else if (this.phase !== 'menu') {
-          this.startNewMatch();
+          if (this.gameMode === 'training') this.startTrainingSession();
+          else this.startNewMatch();
         }
       });
     });
 
-    // Mode tabs: VS BOT vs ONLINE 1V1
+    // Mode tabs: VS BOT vs TRAINING (bot-free) vs ONLINE 3V3
     const gmtBtns = this.refs.gameModeTabs.querySelectorAll<HTMLButtonElement>('.gmt-btn');
     gmtBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        const mode = btn.dataset.gm === 'online' ? 'online' : 'bot';
+        const gm = btn.dataset.gm;
+        const mode = gm === 'online' ? 'online' : gm === 'training' ? 'training' : 'bot';
         this.switchGameMode(mode);
       });
+    });
+
+    // Training range shooting targets toggle (ON = 4 aim targets, OFF = empty free-roam map)
+    this.refs.trainingTargetsBtn.addEventListener('click', () => {
+      this.trainingTargetsEnabled = !this.trainingTargetsEnabled;
+      this.refs.trainingTargetsBtn.classList.toggle('active', this.trainingTargetsEnabled);
+      this.refs.trainingTargetsBtn.textContent = this.trainingTargetsEnabled
+        ? 'NISHONLAR (4 TA): YOQILGAN'
+        : "NISHONLAR: O'CHIRILGAN";
+      if (this.gameMode === 'training') {
+        this.trainingRange.setVisible(this.phase !== 'menu' && this.trainingTargetsEnabled);
+        this.weapons.setTargets(this.trainingTargetsEnabled ? this.trainingRange.targets : []);
+      }
     });
 
     // Lobby open / password toggle & password input sanitization (max 4 alphanumeric chars)
@@ -1632,7 +1663,7 @@ export class RivalsGame {
     );
   }
 
-  private switchGameMode(mode: 'bot' | 'online'): void {
+  private switchGameMode(mode: 'bot' | 'training' | 'online'): void {
     this.gameMode = mode;
     this.refs.gameModeTabs.querySelectorAll<HTMLButtonElement>('.gmt-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.gm === mode);
@@ -1644,8 +1675,12 @@ export class RivalsGame {
       this.refs.onlineBox.classList.remove('hidden');
       this.refs.onlineBox.classList.toggle('in-room', Boolean(this.net.roomCode));
       this.refs.diffGroup.classList.add('hidden');
+      this.refs.trainingCard.classList.add('hidden');
       this.refs.diffLabel.textContent = 'ONLINE';
+      this.refs.overlayTag.textContent = 'ONLINE 3V3 • 10 GACHA';
       this.bot.group.visible = false;
+      this.trainingRange.setVisible(false);
+      this.weapons.infiniteAmmo = false;
       this.refs.botLabel.classList.add('hidden');
       this.weapons.setTargets(Array.from(this.remotePlayers.values()).filter((r) => !r.isTeammate));
       void this.refreshRoomList();
@@ -1655,31 +1690,53 @@ export class RivalsGame {
         this.refs.playBtn.classList.add('hidden');
         this.refs.restartBtn.classList.add('hidden');
       }
+      return;
+    }
+
+    // Disconnect online session cleanly when switching to Bot or Training
+    this.net.disconnect();
+    this.onlineMatchActive = false;
+    this.onlineSpectating = false;
+    this.onlineRoomPhase = 'waiting';
+    this.teamScores = [0, 0];
+    this.roomPlayers = [];
+    this.clearRemotePlayers();
+    this.refs.onlineBox.classList.add('hidden');
+    this.refs.onlineBox.classList.remove('in-room');
+    this.refs.mpPassPrompt.classList.add('hidden');
+    this.refs.pingCounter.classList.add('hidden');
+    this.refs.mpRoomPill.classList.add('hidden');
+    this.refs.mpStartBtn.classList.add('hidden');
+
+    if (mode === 'training') {
+      this.refs.diffGroup.classList.add('hidden');
+      this.refs.trainingCard.classList.remove('hidden');
+      this.refs.diffLabel.textContent = 'TRAINING';
+      this.refs.overlayTag.textContent = 'TRAINING • BOTSIZ';
+      this.bot.group.visible = false;
+      this.refs.botLabel.classList.add('hidden');
+      this.weapons.infiniteAmmo = true;
+      this.weapons.setTargets(this.trainingTargetsEnabled ? this.trainingRange.targets : []);
+      this.refs.playBtn.classList.remove('hidden');
+      this.refs.playBtn.textContent = 'TRAINING BOSHLASH';
+      this.refs.restartBtn.classList.add('hidden');
     } else {
-      this.net.disconnect();
-      this.onlineMatchActive = false;
-      this.onlineSpectating = false;
-      this.onlineRoomPhase = 'waiting';
-      this.teamScores = [0, 0];
-      this.roomPlayers = [];
-      this.clearRemotePlayers();
-      this.refs.onlineBox.classList.add('hidden');
-      this.refs.onlineBox.classList.remove('in-room');
-      this.refs.mpPassPrompt.classList.add('hidden');
-      this.refs.pingCounter.classList.add('hidden');
-      this.refs.mpRoomPill.classList.add('hidden');
-      this.refs.mpStartBtn.classList.add('hidden');
       this.refs.diffGroup.classList.remove('hidden');
+      this.refs.trainingCard.classList.add('hidden');
       this.refs.diffLabel.textContent = DIFFICULTIES[this.bot.difficulty].label;
+      this.refs.overlayTag.textContent = '1V1 DUEL • FIRST TO 5';
       this.bot.group.visible = true;
+      this.trainingRange.setVisible(false);
+      this.weapons.infiniteAmmo = false;
       this.weapons.setTarget(this.bot);
       this.refs.playBtn.classList.remove('hidden');
       this.refs.playBtn.textContent = "O'YNASH";
-      this.phase = 'menu';
-      this.updateMapSelectorVisibility();
-      this.updateScoreboard();
-      this.syncLobbyVisualMode();
     }
+
+    this.phase = 'menu';
+    this.updateMapSelectorVisibility();
+    this.updateScoreboard();
+    this.syncLobbyVisualMode();
   }
 
   private async joinOnlineAction(
@@ -2121,6 +2178,13 @@ export class RivalsGame {
       }
       return;
     }
+    if (this.gameMode === 'training') {
+      if (this.phase === 'menu' || this.phase === 'match_end') {
+        this.startTrainingSession();
+      }
+      this.enterPlaySession();
+      return;
+    }
     if (this.phase === 'menu' || this.phase === 'match_end') {
       this.startNewMatch();
     }
@@ -2133,9 +2197,53 @@ export class RivalsGame {
       this.net.send({ type: 'rematch' });
       return;
     }
+    if (this.gameMode === 'training') {
+      this.startTrainingSession();
+      this.enterPlaySession();
+      return;
+    }
     this.startNewMatch();
     this.enterPlaySession();
   };
+
+  private startTrainingSession(): void {
+    this.playerHp = this.playerMaxHp;
+    this.trainingKills = 0;
+    this.trainingHealTimer = 0;
+    this.totalHeadshots = 0;
+    this.totalDamage = 0;
+    this.hasLastKillShotDir = false;
+    this.hasLastKillSourcePos = false;
+    this.weapons.infiniteAmmo = true;
+    this.weapons.resetMatchStats();
+    this.weapons.resetForRound();
+    this.weapons.setViewVisible(true);
+    this.effects.clear();
+    this.refs.damageLayer.innerHTML = '';
+    this.refs.killFeed.innerHTML = '';
+
+    this.player.respawn(this.arena.playerSpawn);
+    this.bot.group.visible = false;
+    this.refs.botLabel.classList.add('hidden');
+    this.trainingRange.placeForArena(this.arena);
+    this.trainingRange.setVisible(this.trainingTargetsEnabled);
+    this.trainingRange.resetAll();
+    this.weapons.setTargets(this.trainingTargetsEnabled ? this.trainingRange.targets : []);
+
+    this.phase = 'playing';
+    this.updateHpHud();
+    this.updateScoreboard();
+    this.showBanner(
+      'TRAINING',
+      this.trainingTargetsEnabled
+        ? "BOTSIZ • 4 TA NISHON • CHEKSIZ O'Q"
+        : "BOTSIZ • ERKIN MASHQ • CHEKSIZ O'Q",
+      'win'
+    );
+    setTimeout(() => {
+      if (this.phase === 'playing' && this.gameMode === 'training') this.hideBanner();
+    }, 1150);
+  }
 
   private startNewMatch(): void {
     this.playerScore = 0;
@@ -2180,6 +2288,16 @@ export class RivalsGame {
     // Floating damage number projected onto screen
     this.spawnDamageNumber(evt.worldPos, evt.amount, evt.headshot);
 
+    if (this.gameMode === 'training') {
+      if (evt.killed) {
+        this.trainingKills += 1;
+        this.audio.playRoundEnd(true);
+        this.pushKillFeedNames('SIZ', 'NISHON', true, evt.weaponName, evt.headshot);
+      }
+      this.updateScoreboard();
+      return;
+    }
+
     if (this.gameMode === 'online' && this.onlineMatchActive) {
       this.net.send({
         type: 'hit',
@@ -2219,6 +2337,18 @@ export class RivalsGame {
     shotDir?: THREE.Vector3
   ): void {
     if (this.phase !== 'playing' || amount <= 0) return;
+
+    if (this.gameMode === 'training') {
+      // Never die in Training mode; clamp HP at 1 and auto-heal shortly after
+      this.playerHp = Math.max(1, this.playerHp - amount);
+      this.trainingHealTimer = 1.6;
+      this.damageFlashTimer = 0.24;
+      this.player.addCameraShake(0.2);
+      this.audio.playPlayerHurt();
+      this.updateHpHud();
+      return;
+    }
+
     this.playerHp = Math.max(0, this.playerHp - amount);
     this.damageFlashTimer = headshot ? 0.42 : 0.3;
     this.player.addCameraShake(headshot ? 0.42 : 0.24);
@@ -2363,6 +2493,15 @@ export class RivalsGame {
   }
 
   private updateScoreboard(): void {
+    if (this.gameMode === 'training') {
+      this.refs.sbLeftName.textContent = 'NISHON';
+      this.refs.sbRightName.textContent = 'HS';
+      this.refs.sbTarget.textContent = 'BOTSIZ';
+      this.refs.playerScore.textContent = String(this.trainingKills);
+      this.refs.botScore.textContent = String(this.totalHeadshots);
+      this.refs.roundLabel.textContent = 'TRAINING';
+      return;
+    }
     if (this.gameMode === 'online' && this.net.roomCode) {
       this.refs.sbLeftName.textContent = "KO'K";
       this.refs.sbRightName.textContent = 'QIZIL';
@@ -2476,14 +2615,19 @@ export class RivalsGame {
       this.openMatchEndOverlay();
     } else if (this.phase !== 'menu') {
       this.switchMenuTab('play');
-      this.refs.overlayTag.textContent = 'PAUZA';
+      this.refs.overlayTag.textContent = this.gameMode === 'training' ? 'TRAINING PAUZA' : 'PAUZA';
       this.refs.overlayTitle.innerHTML = 'RIVALS<span>3D</span>';
       this.refs.overlaySubtitle.textContent =
-        "O'yin to'xtatilgan. Sozlamalarni o'zgartiring yoki davom eting.";
+        this.gameMode === 'training'
+          ? "Training to'xtatilgan. Xarita, qurol yoki nishonlarni o'zgartirib davom eting."
+          : "O'yin to'xtatilgan. Sozlamalarni o'zgartiring yoki davom eting.";
       this.refs.statsRow.classList.add('hidden');
-      this.refs.diffGroup.classList.toggle('hidden', this.gameMode === 'online');
+      this.refs.diffGroup.classList.toggle('hidden', this.gameMode !== 'bot');
+      this.refs.trainingCard.classList.toggle('hidden', this.gameMode !== 'training');
       this.refs.playBtn.textContent = 'DAVOM ETISH';
       this.refs.restartBtn.classList.toggle('hidden', this.gameMode === 'online');
+      this.refs.restartBtn.textContent =
+        this.gameMode === 'training' ? 'QAYTA BOSHLASH' : "QAYTA O'YNASH";
     }
   }
 
@@ -2629,6 +2773,15 @@ export class RivalsGame {
           });
         }
         this.refs.pingCounter.textContent = `${this.net.pingMs} ms`;
+      } else if (this.gameMode === 'training') {
+        if (this.trainingHealTimer > 0) {
+          this.trainingHealTimer -= dt;
+          if (this.trainingHealTimer <= 0 && this.playerHp < this.playerMaxHp) {
+            this.playerHp = this.playerMaxHp;
+            this.updateHpHud();
+          }
+        }
+        this.trainingRange.update(dt, this.elapsed);
       } else {
         const botShot = this.bot.update(
           dt,
@@ -2676,6 +2829,27 @@ export class RivalsGame {
             },
             this.elapsed
           );
+        } else if (this.gameMode === 'training') {
+          const targets = this.trainingTargetsEnabled
+            ? this.trainingRange.targets.map((t) => ({
+                pos: t.position,
+                alive: t.alive,
+                alertTimer: 0,
+                teammate: false,
+              }))
+            : [];
+          this.radar.render(
+            {
+              playerPos: this.player.position,
+              playerYaw: this.player.yaw,
+              botPos: this.bot.position,
+              botAlive: false,
+              botAlertTimer: 0,
+              opponents: targets,
+              grenades: this.weapons.getGrenadePositions(),
+            },
+            this.elapsed
+          );
         } else {
           this.radar.render(
             {
@@ -2697,7 +2871,7 @@ export class RivalsGame {
       // Paused: keep remote synced if online, freeze bot if offline
       if (this.gameMode === 'online' && this.onlineMatchActive) {
         for (const rp of this.remotePlayers.values()) rp.update(dt);
-      } else {
+      } else if (this.gameMode === 'bot') {
         this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);
       }
     }
@@ -2758,6 +2932,10 @@ export class RivalsGame {
   };
 
   private updateBotLabel(): void {
+    if (this.gameMode === 'training') {
+      this.refs.botLabel.classList.add('hidden');
+      return;
+    }
     const isOnline = this.gameMode === 'online' && this.onlineMatchActive;
     if (isOnline) {
       this.refs.botLabel.classList.add('hidden');
@@ -2887,7 +3065,15 @@ export class RivalsGame {
     }
     const magText = def.kind === 'melee' ? '∞' : String(weaponHud.mag);
     const resText =
-      def.kind === 'melee' ? '' : def.kind === 'grenade' ? 'TA' : String(weaponHud.reserve);
+      def.kind === 'melee'
+        ? ''
+        : def.kind === 'grenade'
+          ? this.weapons.infiniteAmmo
+            ? '∞'
+            : 'TA'
+          : this.weapons.infiniteAmmo
+            ? '∞'
+            : String(weaponHud.reserve);
     if (this.lastAmmoMag !== magText) {
       this.lastAmmoMag = magText;
       this.refs.ammoMag.textContent = magText;
@@ -2952,6 +3138,7 @@ export class RivalsGame {
     this.touch.dispose();
     this.gyro.dispose();
     this.net.disconnect();
+    this.trainingRange.dispose();
     this.lobbyStage.dispose();
     this.envRT?.dispose();
     this.pmrem.dispose();

@@ -58,8 +58,10 @@ const KATANA_DASH_COOLDOWN = 2.4;
 export class WeaponManager {
   public activeId: WeaponId = 'rifle';
   public loadout: WeaponId[] = [...WEAPON_ORDER];
+  public infiniteAmmo = false;
   public shotsFired = 0;
   public shotsHit = 0;
+  private grenadeRegenTimer = 0;
   private readonly viewRoot = new THREE.Group();
   private readonly rigs: Record<WeaponId, WeaponViewRig>;
   private readonly muzzleFlash: THREE.Mesh;
@@ -152,6 +154,7 @@ export class WeaponManager {
     this.reloadTimer = 0;
     this.fireCooldown = 0;
     this.dashCooldown = 0;
+    this.grenadeRegenTimer = 0;
     this.setScoped(false);
     this.clearGrenades();
     this.switchWeapon(this.loadout[0] ?? 'rifle', true);
@@ -316,7 +319,7 @@ export class WeaponManager {
     const def = WEAPONS[this.activeId];
     if (def.kind !== 'hitscan' || this.reloading) return;
     const st = this.ammo[this.activeId];
-    if (st.mag >= def.magSize || st.reserve <= 0) return;
+    if (st.mag >= def.magSize || (!this.infiniteAmmo && st.reserve <= 0)) return;
     this.reloading = true;
     this.reloadTimer = def.reloadTime;
     this.setScoped(false);
@@ -331,6 +334,21 @@ export class WeaponManager {
       if (this.muzzleFlashTimer <= 0) this.muzzleFlash.visible = false;
     }
 
+    // In Training mode, grenades smoothly replenish after throwing so you can practice lineups endlessly
+    if (this.infiniteAmmo) {
+      const gState = this.ammo.grenade;
+      const gMax = WEAPONS.grenade.magSize;
+      if (gState.mag < gMax) {
+        this.grenadeRegenTimer += dt;
+        if (this.grenadeRegenTimer >= 1.8) {
+          this.grenadeRegenTimer = 0;
+          gState.mag = gMax;
+        }
+      } else {
+        this.grenadeRegenTimer = 0;
+      }
+    }
+
     // Update grenades even during brief round-end so explosions finish nicely
     this.updateGrenades(dt);
 
@@ -342,10 +360,15 @@ export class WeaponManager {
       if (this.reloading) {
         this.reloadTimer -= dt;
         if (this.reloadTimer <= 0) {
-          const needed = def.magSize - st.mag;
-          const take = Math.min(needed, st.reserve);
-          st.mag += take;
-          st.reserve -= take;
+          if (this.infiniteAmmo) {
+            st.mag = def.magSize;
+            st.reserve = def.reserveAmmo;
+          } else {
+            const needed = def.magSize - st.mag;
+            const take = Math.min(needed, st.reserve);
+            st.mag += take;
+            st.reserve -= take;
+          }
           this.reloading = false;
         }
       }

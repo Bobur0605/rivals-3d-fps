@@ -340,15 +340,19 @@
             </div>
           </div>
 
-          <!-- Game Mode Switch: VS BOT vs ONLINE 3v3 -->
+          <!-- Game Mode Switch: VS BOT vs TRAINING (Bot-free) vs ONLINE 3v3 -->
           <div class="game-mode-tabs" id="game-mode-tabs">
             <button class="gmt-btn active" data-gm="bot" type="button">
-              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="6"/><circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5"/></svg>
+              <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="6"/><circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5"/></svg>
               <span>VS BOT</span>
             </button>
+            <button class="gmt-btn" data-gm="training" type="button">
+              <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="4"/><circle cx="10" cy="10" r="1.4" fill="currentColor" stroke="none"/></svg>
+              <span>TRAINING</span>
+            </button>
             <button class="gmt-btn" data-gm="online" type="button">
-              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="7" cy="7" r="2.6"/><circle cx="13.5" cy="7.5" r="2.2"/><path d="M2.5 16c.6-2.8 2.4-4.2 4.5-4.2s3.9 1.4 4.5 4.2M12.5 12.2c1.8.2 3.4 1.4 4 3.8"/></svg>
-              <span>ONLINE 3V3</span>
+              <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="7" cy="7" r="2.6"/><circle cx="13.5" cy="7.5" r="2.2"/><path d="M2.5 16c.6-2.8 2.4-4.2 4.5-4.2s3.9 1.4 4.5 4.2M12.5 12.2c1.8.2 3.4 1.4 4 3.8"/></svg>
+              <span>ONLINE</span>
             </button>
           </div>
 
@@ -360,6 +364,17 @@
               <button class="diff-btn active" data-diff="medium" type="button">O'RTA</button>
               <button class="diff-btn" data-diff="hard" type="button">QIYIN</button>
             </div>
+          </div>
+
+          <!-- Bot-free Training Range Card (TRAINING only) -->
+          <div class="field-group training-card hidden" id="training-card">
+            <div class="field-label">TRAINING REJIMI • BOTSIZ</div>
+            <p class="training-desc">
+              Bot yo'q, o'lim yo'q — cheksiz o'q, granata va istalgan xaritada erkin mashq.
+            </p>
+            <button id="training-targets-btn" class="training-toggle-btn active" type="button">
+              NISHONLAR (4 TA): YOQILGAN
+            </button>
           </div>
 
           <!-- Online Multiplayer Lobby Page (3v3, open/password + live room browser + 3v3 room stage) -->

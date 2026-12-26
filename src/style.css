@@ -2010,12 +2010,49 @@ body.touch-active .kill-feed {
   margin-top: 2px;
 }
 
-/* Online / Bot Mode Tabs */
+/* Online / Bot / Training Mode Tabs */
 .game-mode-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
   margin-bottom: 12px;
+}
+
+.training-card {
+  background: rgba(6, 18, 28, 0.72);
+  border: 1px solid rgba(0, 230, 118, 0.32);
+  border-left: 3px solid var(--accent-emerald);
+  border-radius: 12px;
+  padding: 12px;
+  text-align: left;
+}
+
+.training-desc {
+  margin: 0 0 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.training-toggle-btn {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 232, 240, 0.78);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.training-toggle-btn.active {
+  background: rgba(0, 230, 118, 0.18);
+  border-color: var(--accent-emerald);
+  color: var(--accent-emerald);
+  box-shadow: 0 0 14px rgba(0, 230, 118, 0.22);
 }
 
 .gmt-btn {
@@ -2156,12 +2193,12 @@ body.pubg-lobby .panel:not(.drawer-open) .game-mode-tabs {
   position: fixed;
   top: max(76px, calc(env(safe-area-inset-top) + 62px));
   left: max(18px, env(safe-area-inset-left));
-  width: 266px;
+  width: 286px;
   margin: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  background: rgba(6, 12, 24, 0.84);
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  background: rgba(6, 12, 24, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-left: 3px solid var(--accent-cyan);
   border-radius: 10px;
@@ -2174,15 +2211,16 @@ body.pubg-lobby .panel:not(.drawer-open) .gmt-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 9px 8px;
+  gap: 4px;
+  padding: 9px 4px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: rgba(226, 232, 240, 0.68);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 900;
-  letter-spacing: 0.07em;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
   transition: all 0.14s ease;
 }
 
@@ -2198,12 +2236,20 @@ body.pubg-lobby .panel:not(.drawer-open) .gmt-btn.active {
   box-shadow: 0 0 16px rgba(0, 229, 255, 0.22), inset 0 -2px 0 var(--accent-cyan);
 }
 
-/* Color-coded Tactical Difficulty Card */
-body.pubg-lobby .panel:not(.drawer-open) #diff-group {
+body.pubg-lobby .panel:not(.drawer-open) .gmt-btn[data-gm="training"].active {
+  background: linear-gradient(135deg, rgba(0, 230, 118, 0.24), rgba(16, 185, 129, 0.24));
+  border-color: rgba(0, 230, 118, 0.72);
+  color: #ecfdf5;
+  box-shadow: 0 0 16px rgba(0, 230, 118, 0.24), inset 0 -2px 0 var(--accent-emerald);
+}
+
+/* Color-coded Tactical Difficulty & Training Cards */
+body.pubg-lobby .panel:not(.drawer-open) #diff-group,
+body.pubg-lobby .panel:not(.drawer-open) #training-card {
   position: fixed;
   top: max(134px, calc(env(safe-area-inset-top) + 120px));
   left: max(18px, env(safe-area-inset-left));
-  width: 266px;
+  width: 286px;
   background: linear-gradient(155deg, rgba(10, 18, 34, 0.88), rgba(6, 11, 22, 0.92));
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-left: 3px solid var(--accent-amber);
@@ -2211,6 +2257,10 @@ body.pubg-lobby .panel:not(.drawer-open) #diff-group {
   padding: 12px;
   box-shadow: 0 14px 30px rgba(0, 0, 0, 0.46);
   pointer-events: auto;
+}
+
+body.pubg-lobby .panel:not(.drawer-open) #training-card {
+  border-left-color: var(--accent-emerald);
 }
 
 body.pubg-lobby .panel:not(.drawer-open) #diff-group .field-label {
@@ -2275,7 +2325,7 @@ body.pubg-lobby .panel:not(.drawer-open) .mp-create-card {
   position: fixed;
   top: max(134px, calc(env(safe-area-inset-top) + 120px));
   left: max(18px, env(safe-area-inset-left));
-  width: 266px;
+  width: 286px;
   max-height: calc(100vh - 165px);
   overflow-y: auto;
   background: linear-gradient(155deg, rgba(10, 18, 34, 0.9), rgba(6, 11, 22, 0.94));
@@ -2363,7 +2413,7 @@ body.pubg-lobby .panel:not(.drawer-open) .panel-footer {
 
 body.pubg-lobby .panel:not(.drawer-open) .play-btn {
   position: relative;
-  width: 266px;
+  width: 286px;
   padding: 15px 22px;
   font-size: 17px;
   font-weight: 900;
@@ -2695,19 +2745,24 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
   }
   body.pubg-lobby .panel:not(.drawer-open) .game-mode-tabs {
     top: max(48px, calc(env(safe-area-inset-top) + 40px));
-    width: 214px;
+    width: 242px;
     padding: 4px;
+    gap: 3px;
   }
   body.pubg-lobby .panel:not(.drawer-open) .gmt-btn {
-    padding: 6px 5px;
-    font-size: 10px;
+    padding: 6px 3px;
+    font-size: 9px;
+  }
+  body.pubg-lobby .panel:not(.drawer-open) .gmt-btn svg {
+    display: none;
   }
   body.pubg-lobby .panel:not(.drawer-open) #diff-group,
+  body.pubg-lobby .panel:not(.drawer-open) #training-card,
   body.pubg-lobby .panel:not(.drawer-open) .mp-create-card,
   body.pubg-lobby .panel:not(.drawer-open) .mp-room-pill {
-    top: max(92px, calc(env(safe-area-inset-top) + 84px));
-    width: 222px;
-    max-height: calc(100vh - 154px);
+    top: max(90px, calc(env(safe-area-inset-top) + 82px));
+    width: 242px;
+    max-height: calc(100vh - 150px);
     padding: 8px;
   }
   body.pubg-lobby .panel:not(.drawer-open) .mp-browser-card {
@@ -2717,7 +2772,7 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
     padding: 8px;
   }
   body.pubg-lobby .panel:not(.drawer-open) .play-btn {
-    width: 214px;
+    width: 242px;
     padding: 11px 14px;
     font-size: 14px;
   }
