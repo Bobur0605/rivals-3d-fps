@@ -60,8 +60,6 @@ const GAME_LOCKED_KEYS = [
   'Digit4',
   'Digit5',
   'Digit6',
-  'ControlLeft',
-  'ControlRight',
   'Tab',
 ];
 
@@ -3018,7 +3016,10 @@ export class RivalsGame {
       if (pl && typeof (pl as Promise<void>).catch === 'function') {
         (pl as Promise<void>).catch(() => {
           try {
-            el.requestPointerLock();
+            const retry = el.requestPointerLock();
+            if (retry && typeof (retry as Promise<void>).catch === 'function') {
+              (retry as Promise<void>).catch(() => {});
+            }
           } catch {
             // Ignore
           }
@@ -3027,7 +3028,10 @@ export class RivalsGame {
     } catch {
       // Fallback to standard pointer lock if options object isn't supported
       try {
-        this.renderer.domElement.requestPointerLock();
+        const retry = this.renderer.domElement.requestPointerLock() as unknown as Promise<void> | void;
+        if (retry && typeof (retry as Promise<void>).catch === 'function') {
+          (retry as Promise<void>).catch(() => {});
+        }
       } catch {
         // Fallback smoothly to touch mode if Pointer Lock is unsupported
         this.isTouchHardware = true;
@@ -3057,16 +3061,19 @@ export class RivalsGame {
       this.touch.setVisible(false);
       this.touch.clearHudElementStyles();
       this.refs.pauseBtn.classList.add('hidden');
-      if (this.isKeyboardLockSupported() && this.isFullscreenSupported() && !this.isFullscreenActive()) {
-        // Enter Fullscreen so W3C Keyboard Lock captures Ctrl+W / Ctrl+R / Ctrl+1..6 during play
-        void this.requestDesktopFullscreen().then((enteredFs) => {
-          if (this.useTouch() || this.phase === 'menu') return;
-          if (enteredFs) this.lockGameKeyboard();
-          this.requestDesktopPointerLock();
-        });
-      } else {
-        if (this.isFullscreenActive()) this.lockGameKeyboard();
-        this.requestDesktopPointerLock();
+      // MDN/Chromium rule: call requestPointerLock() FIRST synchronously inside the click gesture,
+      // because requestFullscreen() consumes transient user activation and would otherwise block Pointer Lock!
+      this.requestDesktopPointerLock();
+      if (this.isKeyboardLockSupported() && this.isFullscreenSupported()) {
+        if (this.isFullscreenActive()) {
+          this.lockGameKeyboard();
+        } else {
+          void this.requestDesktopFullscreen().then((enteredFs) => {
+            if (enteredFs && !this.useTouch() && this.isLocked && this.phase !== 'menu') {
+              this.lockGameKeyboard();
+            }
+          });
+        }
       }
     }
   }
