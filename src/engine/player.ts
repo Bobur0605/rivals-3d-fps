@@ -4,10 +4,10 @@ import type { ArenaData, MoveState, PlayerHudState, SpawnPoint } from './types';
 
 const PLAYER_RADIUS = 0.55;
 const COLLISION_EPS = 0.001;
-const STAND_HEIGHT = 2.05;
-const CROUCH_HEIGHT = 1.25;
-const STAND_EYE = 1.72;
-const CROUCH_EYE = 1.02;
+const STAND_HEIGHT = 2.34;
+const CROUCH_HEIGHT = 1.7;
+const STAND_EYE = 2.04;
+const CROUCH_EYE = 1.4;
 const STEP_HEIGHT = 0.58;
 
 const WALK_SPEED = 8.6;

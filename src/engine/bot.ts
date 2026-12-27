@@ -5,7 +5,7 @@ import type { ArenaData, BoxCollider, JumpPad, RampSurface, SpawnPoint } from '.
 import { DIFFICULTIES, type Difficulty } from './weapons/config';
 
 const BOT_RADIUS = 0.56;
-const BOT_HEIGHT = 2.15;
+const BOT_HEIGHT = 2.34;
 const BOT_STEP = 0.58;
 const BOT_GRAVITY = 30;
 
@@ -279,7 +279,7 @@ export class RivalBot {
   }
 
   public getHeadCenter(): THREE.Vector3 {
-    return new THREE.Vector3(this.position.x, this.position.y + 2.02 - this.getPostureDrop(), this.position.z);
+    return new THREE.Vector3(this.position.x, this.position.y + 2.04 - this.getPostureDrop(), this.position.z);
   }
 
   public getBodyCenter(): THREE.Vector3 {
@@ -491,7 +491,7 @@ export class RivalBot {
         const pz = hideZ + latZ * side * (latSpan + 1.25);
         const py = this.findSupportY(px, pz, hideY + 0.8);
         if (!this.isPositionClear(px, py, pz)) continue;
-        const peekEye = new THREE.Vector3(px, py + 1.92, pz);
+        const peekEye = new THREE.Vector3(px, py + 2.04, pz);
         if (hasLineOfSight(peekEye, playerEye, this.arena.colliders, this.arena.ramps)) {
           chosenPeek = new THREE.Vector3(px, py, pz);
           chosenSide = side;
@@ -1131,7 +1131,7 @@ export class RivalBot {
       const leadTime = Math.min(0.24, dist * 0.008) * cfg.leadFactor;
       const aimTarget = new THREE.Vector3(
         playerPos.x + playerVel.x * leadTime,
-        playerEyeY - 0.16,
+        playerEyeY - 0.34,
         playerPos.z + playerVel.z * leadTime
       );
 
@@ -1154,8 +1154,15 @@ export class RivalBot {
       );
       const maxCheckDist = worldHit ? worldHit.distance : 70;
 
-      // Check if bot shot hits player capsule
-      const toPlayer = new THREE.Vector3().subVectors(playerEye, this.muzzlePoint);
+      // Check if bot shot hits player capsule (aligned to exact player feet..helmet bounds)
+      const playerHeadTop = playerEyeY + 0.3;
+      const playerBodyMidY = (playerPos.y + playerHeadTop) * 0.5;
+      const playerHalfH = Math.max(0.75, (playerHeadTop - playerPos.y) * 0.5);
+      const toPlayer = new THREE.Vector3(
+        playerPos.x - this.muzzlePoint.x,
+        playerEyeY - 0.34 - this.muzzlePoint.y,
+        playerPos.z - this.muzzlePoint.z
+      );
       const proj = toPlayer.dot(aimDir);
       let hitPlayer = false;
       let headshot = false;
@@ -1166,8 +1173,8 @@ export class RivalBot {
       if (proj > 0 && proj < maxCheckDist + 0.35) {
         const closestPt = this.muzzlePoint.clone().addScaledVector(aimDir, proj);
         const horizErr = Math.hypot(closestPt.x - playerPos.x, closestPt.z - playerPos.z);
-        const vertErr = Math.abs(closestPt.y - (playerEyeY - 0.42));
-        if (horizErr <= 0.68 && vertErr <= 1.12) {
+        const vertErr = Math.abs(closestPt.y - playerBodyMidY);
+        if (horizErr <= 0.68 && vertErr <= playerHalfH) {
           hitPlayer = true;
           headshot = Math.random() < cfg.headshotChance;
           endPoint.copy(closestPt);

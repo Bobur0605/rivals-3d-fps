@@ -755,7 +755,7 @@ export class WeaponManager {
     }
 
     if (bestTarget) {
-      const isHead = forward.y > 0.08 && bestDist < reach;
+      const isHead = forward.y > -0.06 && bestDist < reach;
       const dmg = Math.round(dmgBase * (isHead ? 1.35 : 1));
       const killed = bestTarget.takeDamage(dmg, forward.clone().multiplyScalar(8));
       this.audio.playHitmarker(isHead);

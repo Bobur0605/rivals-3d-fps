@@ -9,6 +9,8 @@ export interface RemoteHitResult {
   headshot: boolean;
 }
 
+const REMOTE_CROUCH_DROP = 0.64;
+
 /**
  * Smoothly interpolated Roblox-style 3D model for an online 1v1 opponent.
  */
@@ -291,12 +293,12 @@ export class RemotePlayer {
   }
 
   public getHeadCenter(): THREE.Vector3 {
-    const drop = this.crouchLerp * 0.55;
-    return new THREE.Vector3(this.position.x, this.position.y + 2.02 - drop, this.position.z);
+    const drop = this.crouchLerp * REMOTE_CROUCH_DROP;
+    return new THREE.Vector3(this.position.x, this.position.y + 2.04 - drop, this.position.z);
   }
 
   public getBodyCenter(): THREE.Vector3 {
-    const drop = this.crouchLerp * 0.32;
+    const drop = this.crouchLerp * (REMOTE_CROUCH_DROP * 0.55);
     return new THREE.Vector3(this.position.x, this.position.y + 1.15 - drop, this.position.z);
   }
 
@@ -304,13 +306,13 @@ export class RemotePlayer {
     const px = this.position.x;
     const py = this.position.y;
     const pz = this.position.z;
-    const drop = this.crouchLerp * 0.55;
+    const drop = this.crouchLerp * REMOTE_CROUCH_DROP;
     return {
       head: {
         minX: px - 0.38,
         maxX: px + 0.38,
         minY: py + 1.72 - drop,
-        maxY: py + 2.38 - drop,
+        maxY: py + 2.36 - drop,
         minZ: pz - 0.38,
         maxZ: pz + 0.38,
       },
@@ -318,7 +320,7 @@ export class RemotePlayer {
         minX: px - 0.62,
         maxX: px + 0.62,
         minY: py + 0.02,
-        maxY: py + 1.74 - drop,
+        maxY: py + 1.72 - drop,
         minZ: pz - 0.46,
         maxZ: pz + 0.46,
       },
@@ -402,7 +404,7 @@ export class RemotePlayer {
     this.camPitch += (this.targetCamPitch - this.camPitch) * alpha;
 
     this.crouchLerp = THREE.MathUtils.lerp(this.crouchLerp, this.targetCrouch ? 1 : 0, 1 - Math.exp(-14 * dt));
-    this.torsoGroup.position.y = -this.crouchLerp * 0.46;
+    this.torsoGroup.position.y = -this.crouchLerp * REMOTE_CROUCH_DROP;
 
     // Estimate speed for crisp walk animation
     const spd = Math.hypot(this.position.x - this.lastX, this.position.z - this.lastZ) / Math.max(0.001, dt);

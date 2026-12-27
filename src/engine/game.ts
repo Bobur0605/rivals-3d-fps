@@ -3379,10 +3379,10 @@ export class RivalsGame {
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
 
-    const pivot = new THREE.Vector3(target.position.x, target.position.y + 1.85, target.position.z);
+    const pivot = target.getHeadCenter();
     const desiredCam = new THREE.Vector3(
       pivot.x - fwdX * 3.4 + rightX * 0.65,
-      pivot.y - fwdY * 1.4 + 0.45,
+      pivot.y - fwdY * 1.4 + 0.32,
       pivot.z - fwdZ * 3.4 + rightZ * 0.65
     );
     const camDir = new THREE.Vector3().subVectors(desiredCam, pivot);
@@ -4294,8 +4294,8 @@ export class RivalsGame {
           entry.root.classList.add('hidden');
           continue;
         }
-        this.projVec.copy(rp.position);
-        this.projVec.y += 2.68;
+        this.projVec.copy(rp.getHeadCenter());
+        this.projVec.y += 0.64;
         this.projVec.project(this.camera);
         if (this.projVec.z > 1 || this.projVec.z < -1) {
           entry.root.classList.add('hidden');
@@ -4327,7 +4327,6 @@ export class RivalsGame {
 
     // Bot mode (single label)
     const alive = this.bot.alive;
-    const pos = this.bot.position;
     const hp = this.bot.hp;
     const maxHp = this.bot.maxHp;
 
@@ -4335,8 +4334,8 @@ export class RivalsGame {
       this.refs.botLabel.classList.add('hidden');
       return;
     }
-    this.projVec.copy(pos);
-    this.projVec.y += 2.68;
+    this.projVec.copy(this.bot.getHeadCenter());
+    this.projVec.y += 0.64;
     this.projVec.project(this.camera);
 
     if (this.projVec.z > 1 || this.projVec.z < -1) {
