@@ -86,6 +86,7 @@ export class WeaponManager {
 
   private firingHeld = false;
   private fireJustPressed = false;
+  private combatActive = false;
   private swayTime = 0;
 
   private grenades: ThrownGrenade[] = [];
@@ -162,6 +163,9 @@ export class WeaponManager {
     this.fireCooldown = 0;
     this.dashCooldown = 0;
     this.grenadeRegenTimer = 0;
+    this.firingHeld = false;
+    this.fireJustPressed = false;
+    this.combatActive = false;
     this.resetScopeState();
     this.clearGrenades();
     this.switchWeapon(this.loadout[0] ?? 'rifle', true);
@@ -293,6 +297,7 @@ export class WeaponManager {
   public clearInput(): void {
     this.firingHeld = false;
     this.fireJustPressed = false;
+    this.combatActive = false;
     this.resetScopeState();
   }
 
@@ -341,6 +346,7 @@ export class WeaponManager {
    * - Press & hold (>= 220ms): stays scoped while held, exits immediately on release!
    */
   private handleSecondaryDown(): void {
+    if (!this.combatActive) return;
     const def = WEAPONS[this.activeId];
     if (def.id === 'sniper') {
       this.scopeBtnHeld = true;
@@ -400,6 +406,7 @@ export class WeaponManager {
   }
 
   public tryReload(forceRememberScope = false): void {
+    if (!this.combatActive && !forceRememberScope) return;
     const def = WEAPONS[this.activeId];
     if (def.kind !== 'hitscan' || this.reloading) return;
     const st = this.ammo[this.activeId];
@@ -445,6 +452,7 @@ export class WeaponManager {
 
     const def = WEAPONS[this.activeId];
     const st = this.ammo[this.activeId];
+    this.combatActive = active;
 
     if (active) {
       // Sniper post-shot bolt-action cycle: unscope briefly while chambering, then snap right back!
@@ -491,6 +499,15 @@ export class WeaponManager {
       this.fireJustPressed = false;
     } else {
       this.fireJustPressed = false;
+      if (
+        this.scoped ||
+        this.scopeBtnHeld ||
+        this.resumeScopeAfterReload ||
+        this.resumeScopeAfterBolt ||
+        this.boltUnscopeDelay > 0
+      ) {
+        this.resetScopeState();
+      }
     }
 
     // Animate view-model rig (sway, recoil, reload dip, sniper bolt-cycle tilt, equip lift, katana swing)

@@ -208,6 +208,9 @@ export class PlayerController {
     this.cameraRoll = 0;
     this.shakeIntensity = 0;
     this.fovOverride = null;
+    this.sensScale = 1.0;
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
     this.dead = false;
     this.deathTime = 0;
     this.deathLanded = false;
@@ -290,6 +293,11 @@ export class PlayerController {
       this.jumpPressedThisFrame = false;
       this.jumpBufferTimer = 0;
       this.crouchPressedThisFrame = false;
+      const idleTargetFov = this.fovOverride !== null ? this.fovOverride : this.baseFov;
+      if (Math.abs(this.camera.fov - idleTargetFov) > 0.01) {
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, idleTargetFov, 1 - Math.exp(-14 * dt));
+        this.camera.updateProjectionMatrix();
+      }
       this.syncCamera();
       return { moveState: 'idle', speed: 0, grounded: this.grounded, sliding: false };
     }

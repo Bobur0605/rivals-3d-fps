@@ -2587,6 +2587,8 @@ export class RivalsGame {
       this.player.respawn(mySpawn);
       this.weapons.resetForRound();
       this.weapons.setViewVisible(!this.onlineSpectating);
+      this.refs.scopeOverlay.classList.add('hidden');
+      this.refs.crosshair.classList.toggle('hidden', this.onlineSpectating);
       this.effects.clear();
       this.refs.damageLayer.innerHTML = '';
       this.phase = 'countdown';
@@ -3119,6 +3121,8 @@ export class RivalsGame {
     this.weapons.resetMatchStats();
     this.weapons.resetForRound();
     this.weapons.setViewVisible(true);
+    this.refs.scopeOverlay.classList.add('hidden');
+    this.refs.crosshair.classList.remove('hidden');
     this.effects.clear();
     this.refs.damageLayer.innerHTML = '';
     this.refs.killFeed.innerHTML = '';
@@ -3169,6 +3173,8 @@ export class RivalsGame {
     this.bot.reset(this.arena.botSpawn);
     this.weapons.resetForRound();
     this.weapons.setViewVisible(true);
+    this.refs.scopeOverlay.classList.add('hidden');
+    this.refs.crosshair.classList.remove('hidden');
     this.effects.clear();
     this.refs.damageLayer.innerHTML = '';
 
@@ -3603,6 +3609,7 @@ export class RivalsGame {
     this.audio.playRoundEnd(playerWon);
     this.updateScoreboard();
     this.weapons.clearInput();
+    this.refs.scopeOverlay.classList.add('hidden');
 
     if (!playerWon) {
       this.weapons.setViewVisible(false);
