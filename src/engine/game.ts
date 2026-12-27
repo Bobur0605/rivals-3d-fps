@@ -42,6 +42,34 @@ const STATE_LABELS: Record<MoveState, string> = {
 
 const TARGET_ROUNDS = 5;
 
+// Keys locked via W3C Keyboard Lock API in desktop fullscreen so Ctrl+W / Ctrl+R / Ctrl+1..6
+// reach gameplay instead of closing or reloading the browser tab (Escape stays unlocked for pause).
+const GAME_LOCKED_KEYS = [
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'KeyC',
+  'KeyR',
+  'KeyT',
+  'KeyF',
+  'KeyN',
+  'Digit1',
+  'Digit2',
+  'Digit3',
+  'Digit4',
+  'Digit5',
+  'Digit6',
+  'ControlLeft',
+  'ControlRight',
+  'Tab',
+];
+
+interface NavigatorKeyboardLock {
+  lock?: (keyCodes?: string[]) => Promise<void>;
+  unlock?: () => void;
+}
+
 type MatchPhase = 'menu' | 'countdown' | 'playing' | 'round_end' | 'match_end';
 type QualityTier = 'high' | 'balanced' | 'low';
 
@@ -1162,9 +1190,10 @@ export class RivalsGame {
       }
     });
 
-    window.addEventListener('keydown', this.onGlobalKeyDown);
+    window.addEventListener('keydown', this.onGlobalKeyDown, { capture: true });
     window.addEventListener('keyup', this.onGlobalKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('beforeunload', this.onBeforeUnload);
     window.addEventListener('mousedown', this.onSpectateMouseDown);
 
     // Mobile tap top scoreboard to view online kills/deaths table
@@ -2932,6 +2961,85 @@ export class RivalsGame {
     });
   }
 
+  private getKeyboardApi(): NavigatorKeyboardLock | null {
+    const nav = navigator as Navigator & { keyboard?: NavigatorKeyboardLock };
+    return nav.keyboard ?? null;
+  }
+
+  private isKeyboardLockSupported(): boolean {
+    return typeof this.getKeyboardApi()?.lock === 'function';
+  }
+
+  private lockGameKeyboard(): void {
+    if (this.useTouch() || !this.isFullscreenActive()) return;
+    try {
+      const kb = this.getKeyboardApi();
+      kb?.lock?.(GAME_LOCKED_KEYS)?.catch(() => {});
+    } catch {
+      // Ignore if unsupported or blocked by document policy
+    }
+  }
+
+  private unlockGameKeyboard(): void {
+    try {
+      this.getKeyboardApi()?.unlock?.();
+    } catch {
+      // Ignore
+    }
+  }
+
+  private requestDesktopFullscreen(): Promise<boolean> {
+    try {
+      const docEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      if (this.isFullscreenActive()) return Promise.resolve(true);
+      const fsPromise = docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.();
+      if (fsPromise && typeof (fsPromise as Promise<void>).then === 'function') {
+        return (fsPromise as Promise<void>)
+          .then(() => {
+            setTimeout(this.onResize, 120);
+            return true;
+          })
+          .catch(() => this.isFullscreenActive());
+      }
+      return Promise.resolve(this.isFullscreenActive());
+    } catch {
+      return Promise.resolve(false);
+    }
+  }
+
+  private requestDesktopPointerLock(): void {
+    try {
+      const el = this.renderer.domElement as HTMLCanvasElement & {
+        requestPointerLock: (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+      };
+      const pl = el.requestPointerLock({ unadjustedMovement: true });
+      if (pl && typeof (pl as Promise<void>).catch === 'function') {
+        (pl as Promise<void>).catch(() => {
+          try {
+            el.requestPointerLock();
+          } catch {
+            // Ignore
+          }
+        });
+      }
+    } catch {
+      // Fallback to standard pointer lock if options object isn't supported
+      try {
+        this.renderer.domElement.requestPointerLock();
+      } catch {
+        // Fallback smoothly to touch mode if Pointer Lock is unsupported
+        this.isTouchHardware = true;
+        this.isLocked = true;
+        this.refs.overlay.classList.add('hidden');
+        this.refs.hud.classList.remove('hidden');
+        this.refs.worldUi.classList.remove('hidden');
+        this.activateTouchUi();
+      }
+    }
+  }
+
   private enterPlaySession(): void {
     if (this.useTouch()) {
       this.isLocked = true;
@@ -2949,33 +3057,16 @@ export class RivalsGame {
       this.touch.setVisible(false);
       this.touch.clearHudElementStyles();
       this.refs.pauseBtn.classList.add('hidden');
-      try {
-        const el = this.renderer.domElement as HTMLCanvasElement & {
-          requestPointerLock: (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void;
-        };
-        const pl = el.requestPointerLock({ unadjustedMovement: true });
-        if (pl && typeof (pl as Promise<void>).catch === 'function') {
-          (pl as Promise<void>).catch(() => {
-            try {
-              el.requestPointerLock();
-            } catch {
-              // Ignore
-            }
-          });
-        }
-      } catch {
-        // Fallback to standard pointer lock if options object isn't supported
-        try {
-          this.renderer.domElement.requestPointerLock();
-        } catch {
-          // Fallback smoothly to touch mode if Pointer Lock is unsupported
-          this.isTouchHardware = true;
-          this.isLocked = true;
-          this.refs.overlay.classList.add('hidden');
-          this.refs.hud.classList.remove('hidden');
-          this.refs.worldUi.classList.remove('hidden');
-          this.activateTouchUi();
-        }
+      if (this.isKeyboardLockSupported() && this.isFullscreenSupported() && !this.isFullscreenActive()) {
+        // Enter Fullscreen so W3C Keyboard Lock captures Ctrl+W / Ctrl+R / Ctrl+1..6 during play
+        void this.requestDesktopFullscreen().then((enteredFs) => {
+          if (this.useTouch() || this.phase === 'menu') return;
+          if (enteredFs) this.lockGameKeyboard();
+          this.requestDesktopPointerLock();
+        });
+      } else {
+        if (this.isFullscreenActive()) this.lockGameKeyboard();
+        this.requestDesktopPointerLock();
       }
     }
   }
@@ -3040,6 +3131,14 @@ export class RivalsGame {
   };
 
   private returnToLobby(): void {
+    this.unlockGameKeyboard();
+    if (!this.useTouch() && this.isFullscreenActive()) {
+      try {
+        document.exitFullscreen?.().catch(() => {});
+      } catch {
+        // Ignore
+      }
+    }
     this.hideRelockPrompt();
     this.hideBanner();
     this.tabBoardHeld = false;
@@ -3187,7 +3286,46 @@ export class RivalsGame {
     this.showBanner('3', `RAUND ${this.roundNumber}`, '');
   }
 
+  private readonly onBeforeUnload = (e: BeforeUnloadEvent): void => {
+    const inActiveGame =
+      this.phase !== 'menu' ||
+      (this.gameMode === 'online' && Boolean(this.net.roomCode));
+    if (!inActiveGame) return;
+    e.preventDefault();
+    e.returnValue = '';
+  };
+
   private readonly onGlobalKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    const typingInInput = Boolean(
+      target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+    );
+
+    // Block browser shortcuts (Ctrl+W, Ctrl+R, Ctrl+S, Ctrl+D, Ctrl+A, Ctrl+T, Ctrl+F, Ctrl+1..6)
+    // while actively playing so crouching with Ctrl + WASD/R/1-6 never interrupts or closes the game.
+    if (!typingInInput && this.isLocked && this.phase !== 'menu' && (e.ctrlKey || e.metaKey)) {
+      if (
+        e.code === 'KeyW' ||
+        e.code === 'KeyA' ||
+        e.code === 'KeyS' ||
+        e.code === 'KeyD' ||
+        e.code === 'KeyC' ||
+        e.code === 'KeyR' ||
+        e.code === 'KeyT' ||
+        e.code === 'KeyF' ||
+        e.code === 'KeyN' ||
+        e.code.startsWith('Digit') ||
+        e.code === 'Space' ||
+        e.code === 'Tab'
+      ) {
+        e.preventDefault();
+      }
+    }
+
     if (e.code !== 'Tab') return;
     if (this.gameMode !== 'online' || !this.onlineMatchActive || this.phase === 'menu') return;
     e.preventDefault();
@@ -3819,11 +3957,17 @@ export class RivalsGame {
   private readonly onFullscreenChange = (): void => {
     if (this.isFullscreenActive()) {
       this.hideRelockPrompt();
-      this.tryLockLandscapeOnly();
+      if (this.useTouch()) {
+        this.tryLockLandscapeOnly();
+      } else if (this.isLocked && this.phase !== 'menu') {
+        this.lockGameKeyboard();
+      }
       setTimeout(this.onResize, 120);
       setTimeout(this.onResize, 350);
-    } else if (this.useTouch()) {
-      if (this.isLocked) {
+    } else {
+      if (!this.useTouch()) {
+        this.unlockGameKeyboard();
+      } else if (this.isLocked) {
         this.showRelockPrompt('resume');
       } else if (window.innerHeight > window.innerWidth) {
         this.needsOrientationRelock = true;
@@ -3835,6 +3979,7 @@ export class RivalsGame {
     if (this.useTouch()) return;
     this.isLocked = document.pointerLockElement === this.renderer.domElement;
     if (this.isLocked) {
+      if (this.isFullscreenActive()) this.lockGameKeyboard();
       this.lobbyStage.group.visible = false;
       document.body.classList.remove('pubg-lobby', 'lobby-drawer-open');
       this.refs.overlay.classList.add('hidden');
@@ -3846,6 +3991,7 @@ export class RivalsGame {
   };
 
   private handleSessionPaused(): void {
+    this.unlockGameKeyboard();
     this.hideRelockPrompt();
     this.tabBoardHeld = false;
     this.tabBoardToggled = false;
@@ -4463,12 +4609,14 @@ export class RivalsGame {
 
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
+    this.unlockGameKeyboard();
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('orientationchange', this.onOrientationChange);
     window.visualViewport?.removeEventListener('resize', this.onResize);
-    window.removeEventListener('keydown', this.onGlobalKeyDown);
+    window.removeEventListener('keydown', this.onGlobalKeyDown, { capture: true });
     window.removeEventListener('keyup', this.onGlobalKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('beforeunload', this.onBeforeUnload);
     window.removeEventListener('mousedown', this.onSpectateMouseDown);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
