@@ -1,6 +1,29 @@
 import type { Difficulty } from './weapons/config';
 
 export type AccountProvider = 'ghost' | 'google';
+export type PlayerActivity = 'lobby' | 'bot' | 'training' | 'online_match';
+
+export const NICKNAME_REGEX = /^[A-Za-z0-9_]{2,12}$/;
+export const NICKNAME_MAX_LEN = 12;
+
+export function sanitizeNicknameInput(raw: string): string {
+  return String(raw || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, NICKNAME_MAX_LEN);
+}
+
+export function validateNickname(raw: string, allowEmpty = false): string | null {
+  const trimmed = String(raw || '').trim();
+  if (allowEmpty && trimmed.length === 0) return null;
+  if (trimmed.length < 2) {
+    return "Nik kamida 2 ta belgidan iborat bo'lishi kerak.";
+  }
+  if (trimmed.length > NICKNAME_MAX_LEN) {
+    return `Nik ko'pi bilan ${NICKNAME_MAX_LEN} ta belgidan iborat bo'lishi kerak.`;
+  }
+  if (!NICKNAME_REGEX.test(trimmed)) {
+    return 'Faqat harflar (A-Z), sonlar (0-9) va pastga chiziqcha (_) ishlatish mumkin.';
+  }
+  return null;
+}
 
 export interface AccountStats {
   matchesPlayed: number;
@@ -11,6 +34,7 @@ export interface AccountStats {
 
 export interface PlayerAccount {
   id: string;
+  playerCode: string;
   provider: AccountProvider;
   name: string;
   email: string | null;
@@ -48,6 +72,7 @@ export interface AuthConfig {
 
 export interface FriendEntry {
   id: string;
+  playerCode: string;
   name: string;
   level: number;
   provider: AccountProvider;
@@ -58,10 +83,13 @@ export interface FriendEntry {
   inRoom: boolean;
   roomCode: string | null;
   roomPhase: string | null;
+  activity?: PlayerActivity;
+  inGame?: boolean;
 }
 
 export interface PlayerSearchResult {
   id: string;
+  playerCode: string;
   name: string;
   level: number;
   provider: AccountProvider;
@@ -71,6 +99,18 @@ export interface PlayerSearchResult {
   inRoom: boolean;
   roomCode: string | null;
   roomPhase: string | null;
+  activity?: PlayerActivity;
+  inGame?: boolean;
+}
+
+export interface DirectMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderPlayerCode: string;
+  recipientId: string;
+  body: string;
+  createdAt: string;
 }
 
 export interface FriendsOverview {
@@ -172,7 +212,7 @@ function computeLocalLevel(totalXp: number): {
 }
 
 function sanitizeLocalName(raw: string): string {
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
+  const cleaned = raw.trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_]/g, '').slice(0, NICKNAME_MAX_LEN);
   if (cleaned.length >= 2) return cleaned;
   return `Ghost_${Math.floor(1000 + Math.random() * 9000)}`;
 }
@@ -352,11 +392,16 @@ export class AccountManager {
   }
 
   public async createGhostAccount(rawName?: string): Promise<PlayerAccount> {
+    const trimmed = String(rawName || '').trim();
+    const nickErr = validateNickname(trimmed, true);
+    if (nickErr) {
+      throw new Error(nickErr);
+    }
     try {
       const res = await fetch('/api/auth/ghost', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: rawName || '' }),
+        body: JSON.stringify({ name: trimmed }),
       });
       if (res.ok) {
         this.serverReachable = true;
@@ -379,8 +424,9 @@ export class AccountManager {
     const now = new Date().toISOString();
     const localAcc: PlayerAccount = {
       id: `local_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      playerCode: String(10_000_000 + Math.floor(Math.random() * 90_000_000)),
       provider: 'ghost',
-      name: sanitizeLocalName(rawName || ''),
+      name: sanitizeLocalName(trimmed),
       email: null,
       avatarUrl: null,
       level: 1,
@@ -430,9 +476,10 @@ export class AccountManager {
   }
 
   public async updateDisplayName(rawName: string): Promise<PlayerAccount> {
-    const trimmed = rawName.replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim();
-    if (trimmed.length < 2 || trimmed.length > 16) {
-      throw new Error("Ism 2 dan 16 tagacha belgidan iborat bo'lishi kerak");
+    const trimmed = String(rawName || '').trim();
+    const nickErr = validateNickname(trimmed, false);
+    if (nickErr) {
+      throw new Error(nickErr);
     }
 
     if (this.token) {
@@ -772,5 +819,21 @@ export class AccountManager {
     if (!res.ok) {
       throw new Error(data.error || "Do'stni o'chirib bo'lmadi");
     }
+  }
+
+  public async fetchDirectMessages(friendId: string): Promise<DirectMessage[]> {
+    if (!this.token || !friendId) return [];
+    const res = await fetch(`/api/chat/dm?friendId=${encodeURIComponent(friendId)}`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+      cache: 'no-store',
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      messages?: DirectMessage[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || "Chat xabarlarini yuklab bo'lmadi");
+    }
+    return Array.isArray(data.messages) ? data.messages : [];
   }
 }

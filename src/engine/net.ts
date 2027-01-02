@@ -1,4 +1,4 @@
-import type { MatchReward, PlayerAccount } from './account';
+import type { DirectMessage, MatchReward, PlayerAccount } from './account';
 import type { MapId } from './types';
 import type { Difficulty, WeaponId } from './weapons/config';
 
@@ -24,21 +24,35 @@ export interface RoomPlayerInfo {
   level?: number;
   provider?: 'ghost' | 'google' | 'bot';
   accountId?: string | null;
+  playerCode?: string;
   isBot?: boolean;
   alive: boolean;
   hp: number;
   rematchReady: boolean;
 }
 
+export interface RoomChatMsg {
+  id: string;
+  slot: number;
+  senderName: string;
+  team: 0 | 1;
+  body: string;
+  createdAt: string;
+}
+
 export interface LobbyInviteMsg {
+  requestId?: string;
   roomCode: string;
   mapId: MapId;
   hostName: string;
   hostAccountId: string;
+  hostPlayerCode?: string;
   hostLevel: number;
   locked: boolean;
   playerCount: number;
   maxPlayers: number;
+  promptText?: string;
+  targetInGame?: boolean;
 }
 
 export type ServerMsg =
@@ -58,6 +72,7 @@ export type ServerMsg =
       round?: number;
       phase: RoomPhase;
       players: RoomPlayerInfo[];
+      chatHistory?: RoomChatMsg[];
     }
   | {
       type: 'room_update';
@@ -72,6 +87,7 @@ export type ServerMsg =
       round?: number;
       phase: RoomPhase;
       players: RoomPlayerInfo[];
+      chatHistory?: RoomChatMsg[];
     }
   | { type: 'map_changed'; mapId: MapId }
   | {
@@ -154,12 +170,43 @@ export type ServerMsg =
   | {
       type: 'friend_update';
       reason: string;
-      from?: { id: string; name: string; level: number; provider: string; avatarUrl: string | null };
+      from?: {
+        id: string;
+        playerCode?: string;
+        name: string;
+        level: number;
+        provider: string;
+        avatarUrl: string | null;
+      };
     }
   | ({ type: 'lobby_invite' } & LobbyInviteMsg)
-  | { type: 'invite_sent'; targetAccountId: string; roomCode: string }
+  | {
+      type: 'invite_sent';
+      targetAccountId: string;
+      roomCode: string;
+      targetInGame?: boolean;
+      cooldownSec?: number;
+    }
+  | {
+      type: 'invite_reply';
+      fromAccountId: string;
+      fromName: string;
+      roomCode: string;
+      reply: 'wait' | 'decline';
+      replyText: string;
+    }
   | { type: 'invite_declined'; fromName: string; roomCode: string }
-  | { type: 'error'; message: string; code?: string; roomCode?: string }
+  | { type: 'dm_message'; message: DirectMessage }
+  | { type: 'room_chat_msg'; message: RoomChatMsg }
+  | {
+      type: 'error';
+      message: string;
+      code?: string;
+      roomCode?: string;
+      scope?: string;
+      targetAccountId?: string;
+      retryAfterSec?: number;
+    }
   | { type: 'pong'; t: number };
 
 export class NetClient {

@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import {
   AccountManager,
+  sanitizeNicknameInput,
+  validateNickname,
+  type DirectMessage,
   type FriendEntry,
   type FriendsOverview,
   type MatchReward,
   type PlayerAccount,
+  type PlayerActivity,
   type PlayerSearchResult,
 } from './account';
 import { buildMap, isValidMapId, MAP_NAMES } from './maps';
@@ -17,6 +21,7 @@ import { LobbyStage } from './lobbyStage';
 import {
   NetClient,
   type LobbyInviteMsg,
+  type RoomChatMsg,
   type RoomPlayerInfo,
   type RoomSummary,
   type ServerMsg,
@@ -139,6 +144,15 @@ export interface GameHudRefs {
   mpRedBotMinus: HTMLButtonElement;
   mpRedBotPlus: HTMLButtonElement;
   mpRedBotCount: HTMLElement;
+  mpRoomChat: HTMLElement;
+  mpRoomChatList: HTMLElement;
+  mpRoomChatForm: HTMLFormElement;
+  mpRoomChatInput: HTMLInputElement;
+  hudChatBtn: HTMLButtonElement;
+  hudChatBox: HTMLElement;
+  hudChatFeed: HTMLElement;
+  hudChatForm: HTMLFormElement;
+  hudChatInput: HTMLInputElement;
   mpSwitchTeamBtn: HTMLButtonElement;
   mpStartBtn: HTMLButtonElement;
   mpStatus: HTMLElement;
@@ -185,6 +199,8 @@ export interface GameHudRefs {
   profAvatar: HTMLElement;
   profName: HTMLElement;
   profProviderBadge: HTMLElement;
+  profPlayerCode: HTMLElement;
+  profCopyIdBtn: HTMLButtonElement;
   profEmail: HTMLElement;
   profLevel: HTMLElement;
   profXpProgress: HTMLProgressElement;
@@ -215,6 +231,15 @@ export interface GameHudRefs {
   ftabFriendsCount: HTMLElement;
   ftabRequestsCount: HTMLElement;
   friendsList: HTMLElement;
+  friendsDmPanel: HTMLElement;
+  friendsDmBack: HTMLButtonElement;
+  friendsDmName: HTMLElement;
+  friendsDmSub: HTMLElement;
+  friendsDmInvite: HTMLButtonElement;
+  friendsDmMessages: HTMLElement;
+  friendsDmForm: HTMLFormElement;
+  friendsDmInput: HTMLInputElement;
+  friendsDmSend: HTMLButtonElement;
   friendsInvitesLbl: HTMLElement;
   friendsInvitesList: HTMLElement;
   friendsIncomingList: HTMLElement;
@@ -223,13 +248,20 @@ export interface GameHudRefs {
   friendsSearchInput: HTMLInputElement;
   friendsSearchList: HTMLElement;
   friendsStatus: HTMLElement;
+  friendsMyId: HTMLElement;
   friendsMyName: HTMLElement;
   friendsCopyIdBtn: HTMLButtonElement;
   inviteToast: HTMLElement;
+  inviteToastKicker: HTMLElement;
   inviteToastTitle: HTMLElement;
   inviteToastSub: HTMLElement;
   inviteAcceptBtn: HTMLButtonElement;
+  inviteWaitBtn: HTMLButtonElement;
   inviteDeclineBtn: HTMLButtonElement;
+  replyToast: HTMLElement;
+  replyToastKicker: HTMLElement;
+  replyToastText: HTMLElement;
+  replyToastClose: HTMLButtonElement;
   resumeLandscape: HTMLElement;
   roundFade: HTMLElement;
   tabScoreboard: HTMLElement;
@@ -390,7 +422,16 @@ export class RivalsGame {
   private pendingInvites: LobbyInviteMsg[] = [];
   private activeToastInvite: LobbyInviteMsg | null = null;
   private inviteToastTimer = 0;
+  private replyToastTimer = 0;
+  private inviteCooldownUntil = new Map<string, number>();
+  private inviteCooldownUiTick = 0;
   private activeFriendsTab: 'list' | 'requests' | 'search' = 'list';
+  private activeDmFriend: FriendEntry | null = null;
+  private readonly dmHistory = new Map<string, DirectMessage[]>();
+  private readonly dmUnreadByFriend = new Map<string, number>();
+  private roomChatHistory: RoomChatMsg[] = [];
+  private hudChatOpen = false;
+  private lastSentActivity: PlayerActivity = 'lobby';
   private presenceReconnectTimer = 0;
   private disposed = false;
   private readonly weapons: WeaponManager;
@@ -602,6 +643,7 @@ export class RivalsGame {
           window.clearTimeout(this.presenceReconnectTimer);
           this.presenceReconnectTimer = 0;
         }
+        this.syncPresenceActivity(true);
         return;
       }
       if (this.gameMode === 'online') {
@@ -1654,7 +1696,11 @@ export class RivalsGame {
     this.refs.mpRefreshBtn.addEventListener('click', () => void this.refreshRoomList());
     this.refs.mpBackMenuBtn.addEventListener('click', () => this.switchGameMode('bot'));
     this.refs.playerNameInput.addEventListener('input', () => {
-      const ch = (this.refs.playerNameInput.value.trim()[0] || 'S').toUpperCase();
+      const cleaned = sanitizeNicknameInput(this.refs.playerNameInput.value);
+      if (this.refs.playerNameInput.value !== cleaned) {
+        this.refs.playerNameInput.value = cleaned;
+      }
+      const ch = (cleaned[0] || 'S').toUpperCase();
       this.refs.mpLocalAvatar.textContent = ch;
     });
     this.refs.mpSwitchTeamBtn.addEventListener('click', () => {
@@ -1692,15 +1738,28 @@ export class RivalsGame {
     this.refs.mpCopyBtn.addEventListener('click', () => {
       const code = this.net.roomCode;
       if (!code) return;
-      try {
-        void navigator.clipboard?.writeText?.(code)?.catch(() => {});
-      } catch {
-        // Clipboard API blocked on iOS Safari HTTP/non-focused contexts
-      }
-      this.refs.mpCopyBtn.textContent = 'OLINDI!';
-      setTimeout(() => {
-        this.refs.mpCopyBtn.textContent = 'NUSXA';
-      }, 1200);
+      void this.copyTextToClipboard(code).then((ok) => {
+        this.refs.mpCopyBtn.textContent = ok ? 'OLINDI!' : 'XATO';
+        setTimeout(() => {
+          this.refs.mpCopyBtn.textContent = 'NUSXA';
+        }, 1200);
+      });
+    });
+    this.refs.mpRoomChatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.sendRoomChatFromInput(this.refs.mpRoomChatInput);
+    });
+    this.refs.hudChatBtn.addEventListener('pointerdown', (e) => {
+      if (this.touch.isEditing()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.hudChatOpen) this.closeHudChat();
+      else this.openHudChat();
+    });
+    this.refs.hudChatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.sendRoomChatFromInput(this.refs.hudChatInput);
+      this.closeHudChat();
     });
     this.refs.mpLeaveBtn.addEventListener('click', () => {
       this.returnToLobby();
@@ -1771,23 +1830,30 @@ export class RivalsGame {
       attachLightDismiss(this.refs.friendsDialog, () => true);
     }
 
-    // Ghost Account form validation (validate on blur/submit, clear on input)
+    // Ghost Account form validation (A-Z, 0-9, _ only, max 12 chars)
     const validateGhostName = (): boolean => {
-      const raw = this.refs.ghostNameInput.value.trim();
-      if (raw.length === 0 || (raw.length >= 2 && raw.length <= 16)) {
+      const err = validateNickname(this.refs.ghostNameInput.value, true);
+      if (!err) {
         this.refs.ghostNameInput.setCustomValidity('');
-        this.refs.ghostNameInput.removeAttribute('aria-invalid');
+        this.refs.ghostNameInput.setAttribute('aria-invalid', 'false');
         return true;
       }
-      const msg = "Ism bo'sh bo'lishi yoki 2–16 ta belgidan iborat bo'lishi kerak.";
-      this.refs.ghostNameInput.setCustomValidity(msg);
+      this.refs.ghostNameInput.setCustomValidity(err);
       this.refs.ghostNameInput.setAttribute('aria-invalid', 'true');
       return false;
     };
 
     this.refs.ghostNameInput.addEventListener('input', () => {
+      const raw = this.refs.ghostNameInput.value;
+      const cleaned = sanitizeNicknameInput(raw);
+      if (raw !== cleaned) {
+        this.refs.ghostNameInput.value = cleaned;
+        this.setAuthStatus("Faqat harflar (A-Z), sonlar (0-9) va pastga chiziqcha (_) ishlatish mumkin (max 12).", 'error');
+      } else {
+        this.setAuthStatus('');
+      }
       this.refs.ghostNameInput.setCustomValidity('');
-      this.refs.ghostNameInput.removeAttribute('aria-invalid');
+      this.refs.ghostNameInput.setAttribute('aria-invalid', 'false');
     });
     this.refs.ghostNameInput.addEventListener('blur', () => {
       if (this.refs.ghostNameInput.value.trim().length > 0) {
@@ -1805,6 +1871,19 @@ export class RivalsGame {
       void this.handleGhostSubmit();
     });
 
+    this.refs.profCopyIdBtn.addEventListener('click', () => {
+      const acc = this.accountManager.account;
+      const code = acc?.playerCode || acc?.id || '';
+      if (!code) return;
+      void this.copyTextToClipboard(code).then((ok) => {
+        this.refs.profCopyIdBtn.textContent = ok ? 'NUSXALANDI!' : 'XATO';
+        this.setProfileStatus(ok ? `Unikal ID nusxalandi: ${code}` : "Nusxalab bo'lmadi", ok ? 'success' : 'error');
+        setTimeout(() => {
+          this.refs.profCopyIdBtn.textContent = 'NUSXALASH';
+        }, 1400);
+      });
+    });
+
     this.refs.authGoogleFallbackBtn.addEventListener('click', () => {
       this.setAuthStatus(
         "Google kirishni yoqish uchun serverda GOOGLE_CLIENT_ID muhit o'zgaruvchisini kiriting (.env.example ga qarang).",
@@ -1819,23 +1898,30 @@ export class RivalsGame {
       );
     });
 
-    // Profile nickname form validation
+    // Profile nickname form validation (A-Z, 0-9, _ only, 2-12 chars)
     const validateProfileName = (): boolean => {
-      const raw = this.refs.profileNameInput.value.trim();
-      if (raw.length >= 2 && raw.length <= 16) {
+      const err = validateNickname(this.refs.profileNameInput.value, false);
+      if (!err) {
         this.refs.profileNameInput.setCustomValidity('');
-        this.refs.profileNameInput.removeAttribute('aria-invalid');
+        this.refs.profileNameInput.setAttribute('aria-invalid', 'false');
         return true;
       }
-      const msg = "Ism 2 dan 16 tagacha belgidan iborat bo'lishi kerak.";
-      this.refs.profileNameInput.setCustomValidity(msg);
+      this.refs.profileNameInput.setCustomValidity(err);
       this.refs.profileNameInput.setAttribute('aria-invalid', 'true');
       return false;
     };
 
     this.refs.profileNameInput.addEventListener('input', () => {
+      const raw = this.refs.profileNameInput.value;
+      const cleaned = sanitizeNicknameInput(raw);
+      if (raw !== cleaned) {
+        this.refs.profileNameInput.value = cleaned;
+        this.setProfileStatus("Faqat harflar (A-Z), sonlar (0-9) va pastga chiziqcha (_) ishlatish mumkin (max 12).", 'error');
+      } else {
+        this.setProfileStatus('');
+      }
       this.refs.profileNameInput.setCustomValidity('');
-      this.refs.profileNameInput.removeAttribute('aria-invalid');
+      this.refs.profileNameInput.setAttribute('aria-invalid', 'false');
     });
     this.refs.profileNameInput.addEventListener('blur', () => {
       validateProfileName();
@@ -1897,8 +1983,59 @@ export class RivalsGame {
       this.friendsData = { friends: [], incoming: [], outgoing: [] };
       this.pendingInvites = [];
       this.hideInviteToast();
+      this.friendsData = { friends: [], incoming: [], outgoing: [] };
+      this.pendingInvites = [];
+      this.dmHistory.clear();
+      this.dmUnreadByFriend.clear();
+      this.inviteCooldownUntil.clear();
+      this.activeDmFriend = null;
+      this.hideInviteToast();
+      this.hideReplyToast();
       this.updateFriendsBadges();
       this.renderFriendsUI();
+    }
+  }
+
+  private async copyTextToClipboard(text: string): Promise<boolean> {
+    if (!text) return false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      ta.remove();
+      prevFocus?.focus?.({ preventScroll: true });
+    }
+  }
+
+  private computeCurrentActivity(): PlayerActivity {
+    if (this.phase === 'menu') return 'lobby';
+    if (this.gameMode === 'bot') return 'bot';
+    if (this.gameMode === 'training') return 'training';
+    return 'online_match';
+  }
+
+  private syncPresenceActivity(force = false): void {
+    const next = this.computeCurrentActivity();
+    if (!force && next === this.lastSentActivity) return;
+    this.lastSentActivity = next;
+    if (this.net.connected) {
+      this.net.send({ type: 'presence_status', activity: next });
     }
   }
 
@@ -1928,6 +2065,7 @@ export class RivalsGame {
 
     this.refs.friendsDialog.addEventListener('close', () => {
       this.refs.friendsDialog.returnValue = '';
+      this.closeFriendDm(false);
     });
 
     this.refs.friendsTabs.querySelectorAll<HTMLButtonElement>('.f-tab').forEach((btn) => {
@@ -1946,17 +2084,30 @@ export class RivalsGame {
 
     this.refs.friendsCopyIdBtn.addEventListener('click', () => {
       const acc = this.accountManager.account;
-      if (!acc) return;
-      try {
-        void navigator.clipboard?.writeText?.(acc.id)?.catch(() => {});
-      } catch {
-        // Ignore clipboard errors
+      const code = acc?.playerCode || acc?.id || '';
+      if (!code) return;
+      void this.copyTextToClipboard(code).then((ok) => {
+        this.refs.friendsCopyIdBtn.textContent = ok ? 'NUSXALANDI!' : 'XATO';
+        this.setFriendsStatus(ok ? `Unikal ID nusxalandi: ${code}` : "Nusxalab bo'lmadi", ok ? 'success' : 'error');
+        setTimeout(() => {
+          this.refs.friendsCopyIdBtn.textContent = 'ID NUSXALASH';
+        }, 1400);
+      });
+    });
+
+    this.refs.friendsDmBack.addEventListener('click', () => {
+      this.closeFriendDm(true);
+    });
+
+    this.refs.friendsDmInvite.addEventListener('click', () => {
+      if (this.activeDmFriend) {
+        void this.inviteFriendToLobby(this.activeDmFriend);
       }
-      this.refs.friendsCopyIdBtn.textContent = 'NUSXALANDI!';
-      this.setFriendsStatus(`ID nusxalandi: ${acc.id}`, 'success');
-      setTimeout(() => {
-        this.refs.friendsCopyIdBtn.textContent = 'ID NUSXALASH';
-      }, 1400);
+    });
+
+    this.refs.friendsDmForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.sendActiveDm();
     });
 
     this.refs.inviteAcceptBtn.addEventListener('click', () => {
@@ -1965,10 +2116,20 @@ export class RivalsGame {
       }
     });
 
+    this.refs.inviteWaitBtn.addEventListener('click', () => {
+      if (this.activeToastInvite) {
+        this.replyWaitToInvite(this.activeToastInvite);
+      }
+    });
+
     this.refs.inviteDeclineBtn.addEventListener('click', () => {
       if (this.activeToastInvite) {
         this.declineLobbyInvite(this.activeToastInvite);
       }
+    });
+
+    this.refs.replyToastClose.addEventListener('click', () => {
+      this.hideReplyToast();
     });
   }
 
@@ -1983,8 +2144,10 @@ export class RivalsGame {
       this.openAuthDialog(false);
       return;
     }
+    this.refs.friendsMyId.textContent = acc.playerCode || '--------';
     this.refs.friendsMyName.textContent = acc.name;
     this.setFriendsStatus('');
+    this.closeFriendDm(false);
     this.ensurePresenceConnected();
     if (!this.refs.friendsDialog.open) {
       this.refs.friendsDialog.showModal();
@@ -1994,6 +2157,7 @@ export class RivalsGame {
   }
 
   private switchFriendsTab(tab: 'list' | 'requests' | 'search'): void {
+    this.closeFriendDm(false);
     this.activeFriendsTab = tab;
     this.refs.friendsTabs.querySelectorAll<HTMLButtonElement>('.f-tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.ftab === tab);
@@ -2019,6 +2183,13 @@ export class RivalsGame {
     }
     try {
       this.friendsData = await this.accountManager.fetchFriends();
+      if (this.activeDmFriend) {
+        const refreshed = this.friendsData.friends.find((f) => f.id === this.activeDmFriend?.id);
+        if (refreshed) {
+          this.activeDmFriend = refreshed;
+          this.updateActiveDmHeader();
+        }
+      }
       this.updateFriendsBadges();
       this.renderFriendsUI();
     } catch (err) {
@@ -2032,24 +2203,27 @@ export class RivalsGame {
   }
 
   private updateFriendsBadges(): void {
+    let unreadDmTotal = 0;
+    for (const c of this.dmUnreadByFriend.values()) unreadDmTotal += c;
     const reqTotal = this.friendsData.incoming.length + this.pendingInvites.length;
+    const navBadgeTotal = reqTotal + unreadDmTotal;
     this.refs.ftabFriendsCount.textContent = String(this.friendsData.friends.length);
     this.refs.ftabRequestsCount.textContent = String(reqTotal);
     this.refs.ftabRequestsCount.classList.toggle('hot', reqTotal > 0);
-    this.refs.friendsBadge.textContent = reqTotal > 9 ? '9+' : String(reqTotal);
-    this.refs.friendsBadge.classList.toggle('hidden', reqTotal === 0);
+    this.refs.friendsBadge.textContent = navBadgeTotal > 9 ? '9+' : String(navBadgeTotal);
+    this.refs.friendsBadge.classList.toggle('hidden', navBadgeTotal === 0);
   }
 
   private createFriendAvatarEl(
     name: string,
     online: boolean,
-    inRoom: boolean
+    busy: boolean
   ): HTMLElement {
     const av = document.createElement('div');
     av.className = 'f-avatar';
     av.textContent = (name.trim()[0] || '?').toUpperCase();
     const dot = document.createElement('span');
-    dot.className = `f-presence-dot${inRoom ? ' in-room' : online ? ' online' : ''}`;
+    dot.className = `f-presence-dot${busy ? ' in-room' : online ? ' online' : ''}`;
     av.appendChild(dot);
     return av;
   }
@@ -2060,22 +2234,54 @@ export class RivalsGame {
     inRoom: boolean;
     roomCode: string | null;
     roomPhase: string | null;
-  }): { text: string; cls: string } {
+    activity?: PlayerActivity;
+    inGame?: boolean;
+  }): { text: string; cls: string; busy: boolean } {
     if (entry.inRoom) {
       const state = entry.roomPhase === 'waiting' ? 'Xonada kutmoqda' : "O'yinda";
       return {
         text: `LVL ${entry.level} • ${state}${entry.roomCode ? ` (${entry.roomCode})` : ''}`,
         cls: 'in-room',
+        busy: true,
+      };
+    }
+    if (entry.inGame || entry.activity === 'bot' || entry.activity === 'training') {
+      const modeLbl = entry.activity === 'training' ? 'TRAINING' : 'VS BOT';
+      return {
+        text: `LVL ${entry.level} • O'yinda (${modeLbl})`,
+        cls: 'in-room',
+        busy: true,
       };
     }
     if (entry.online) {
-      return { text: `LVL ${entry.level} • Onlayn`, cls: 'online' };
+      return { text: `LVL ${entry.level} • Onlayn`, cls: 'online', busy: false };
     }
-    return { text: `LVL ${entry.level} • Oflayn`, cls: '' };
+    return { text: `LVL ${entry.level} • Oflayn`, cls: '', busy: false };
+  }
+
+  private appendNameWithId(container: HTMLElement, name: string, playerCode?: string): void {
+    container.textContent = name;
+    if (playerCode) {
+      const tag = document.createElement('span');
+      tag.className = 'f-id-tag';
+      tag.textContent = `#${playerCode}`;
+      container.appendChild(tag);
+    }
+  }
+
+  private getInviteCooldownRemaining(friendId: string): number {
+    const until = this.inviteCooldownUntil.get(friendId) ?? 0;
+    const rem = Math.ceil((until - Date.now()) / 1000);
+    if (rem <= 0) {
+      this.inviteCooldownUntil.delete(friendId);
+      return 0;
+    }
+    return rem;
   }
 
   private renderFriendsUI(): void {
     if (this.accountManager.account) {
+      this.refs.friendsMyId.textContent = this.accountManager.account.playerCode || '--------';
       this.refs.friendsMyName.textContent = this.accountManager.account.name;
     }
 
@@ -2083,8 +2289,8 @@ export class RivalsGame {
     const listEl = this.refs.friendsList;
     listEl.innerHTML = '';
     const sortedFriends = [...this.friendsData.friends].sort((a, b) => {
-      const aRank = a.online ? (a.inRoom ? 1 : 2) : 0;
-      const bRank = b.online ? (b.inRoom ? 1 : 2) : 0;
+      const aRank = a.online ? (a.inRoom || a.inGame ? 1 : 2) : 0;
+      const bRank = b.online ? (b.inRoom || b.inGame ? 1 : 2) : 0;
       if (aRank !== bRank) return bRank - aRank;
       return a.name.localeCompare(b.name);
     });
@@ -2100,7 +2306,7 @@ export class RivalsGame {
       }
     }
 
-    // 2. Pending lobby invites
+    // 2. Pending play requests / lobby invites
     const invLbl = this.refs.friendsInvitesLbl;
     const invList = this.refs.friendsInvitesList;
     invList.innerHTML = '';
@@ -2116,7 +2322,7 @@ export class RivalsGame {
       meta.className = 'f-meta';
       const nm = document.createElement('div');
       nm.className = 'f-name';
-      nm.textContent = `${inv.hostName} sizni xonaga chaqirdi`;
+      nm.textContent = `${inv.hostName}: "${inv.promptText || "Men bilan o'ynaysizmi?"}"`;
       const sub = document.createElement('div');
       sub.className = 'f-sub in-room';
       sub.textContent = `${MAP_NAMES[inv.mapId] ?? inv.mapId} • KOD: ${inv.roomCode} (${inv.playerCount}/${inv.maxPlayers})`;
@@ -2128,7 +2334,7 @@ export class RivalsGame {
       const accBtn = document.createElement('button');
       accBtn.type = 'button';
       accBtn.className = 'acc-btn primary compact';
-      accBtn.textContent = 'QABUL';
+      accBtn.textContent = 'KIRISH';
       accBtn.addEventListener('click', () => void this.acceptLobbyInvite(inv));
 
       const decBtn = document.createElement('button');
@@ -2155,15 +2361,15 @@ export class RivalsGame {
         const row = document.createElement('div');
         row.className = 'f-row';
 
+        const pres = this.formatPresenceText(req);
         const left = document.createElement('div');
         left.className = 'f-row-left';
-        left.appendChild(this.createFriendAvatarEl(req.name, req.online, req.inRoom));
+        left.appendChild(this.createFriendAvatarEl(req.name, req.online, pres.busy));
         const meta = document.createElement('div');
         meta.className = 'f-meta';
         const nm = document.createElement('div');
         nm.className = 'f-name';
-        nm.textContent = req.name;
-        const pres = this.formatPresenceText(req);
+        this.appendNameWithId(nm, req.name, req.playerCode);
         const sub = document.createElement('div');
         sub.className = `f-sub ${pres.cls}`;
         sub.textContent = pres.text;
@@ -2203,14 +2409,15 @@ export class RivalsGame {
         const row = document.createElement('div');
         row.className = 'f-row';
 
+        const pres = this.formatPresenceText(req);
         const left = document.createElement('div');
         left.className = 'f-row-left';
-        left.appendChild(this.createFriendAvatarEl(req.name, req.online, req.inRoom));
+        left.appendChild(this.createFriendAvatarEl(req.name, req.online, pres.busy));
         const meta = document.createElement('div');
         meta.className = 'f-meta';
         const nm = document.createElement('div');
         nm.className = 'f-name';
-        nm.textContent = req.name;
+        this.appendNameWithId(nm, req.name, req.playerCode);
         const sub = document.createElement('div');
         sub.className = 'f-sub';
         sub.textContent = `LVL ${req.level} • Kutilmoqda...`;
@@ -2236,16 +2443,16 @@ export class RivalsGame {
     const row = document.createElement('div');
     row.className = 'f-row';
 
+    const pres = this.formatPresenceText(f);
     const left = document.createElement('div');
     left.className = 'f-row-left';
-    left.appendChild(this.createFriendAvatarEl(f.name, f.online, f.inRoom));
+    left.appendChild(this.createFriendAvatarEl(f.name, f.online, pres.busy));
 
     const meta = document.createElement('div');
     meta.className = 'f-meta';
     const nm = document.createElement('div');
     nm.className = 'f-name';
-    nm.textContent = f.name;
-    const pres = this.formatPresenceText(f);
+    this.appendNameWithId(nm, f.name, f.playerCode);
     const sub = document.createElement('div');
     sub.className = `f-sub ${pres.cls}`;
     sub.textContent = pres.text;
@@ -2255,12 +2462,37 @@ export class RivalsGame {
     const actions = document.createElement('div');
     actions.className = 'f-actions';
 
+    // 1-on-1 Friend Chat button with unread badge
+    const unread = this.dmUnreadByFriend.get(f.id) ?? 0;
+    const chatBtn = document.createElement('button');
+    chatBtn.type = 'button';
+    chatBtn.className = 'acc-btn secondary compact f-chat-btn';
+    chatBtn.textContent = 'CHAT';
+    if (unread > 0) {
+      const dot = document.createElement('span');
+      dot.className = 'f-unread-dot';
+      dot.textContent = unread > 9 ? '9+' : String(unread);
+      chatBtn.appendChild(dot);
+    }
+    chatBtn.addEventListener('click', () => void this.openFriendDm(f));
+
+    // Play Request ("Men bilan o'ynaysizmi?") / Lobby Invite button with anti-spam cooldown!
     const sameRoom = Boolean(this.net.roomCode && f.roomCode === this.net.roomCode);
+    const cooldownLeft = this.getInviteCooldownRemaining(f.id);
     const inviteBtn = document.createElement('button');
     inviteBtn.type = 'button';
     inviteBtn.className = 'acc-btn primary compact';
-    inviteBtn.textContent = sameRoom ? 'XONADA' : 'CHAQIRISH';
-    inviteBtn.disabled = !f.online || sameRoom;
+    if (sameRoom) {
+      inviteBtn.textContent = 'XONADA';
+      inviteBtn.disabled = true;
+    } else if (cooldownLeft > 0) {
+      inviteBtn.textContent = `${cooldownLeft}s`;
+      inviteBtn.disabled = true;
+    } else {
+      inviteBtn.textContent = f.inGame ? "SO'RASH" : 'CHAQIRISH';
+      inviteBtn.title = `"Men bilan o'ynaysizmi?" so'rovini yuborish`;
+      inviteBtn.disabled = !f.online;
+    }
     inviteBtn.addEventListener('click', () => void this.inviteFriendToLobby(f));
 
     const removeBtn = document.createElement('button');
@@ -2270,9 +2502,186 @@ export class RivalsGame {
     removeBtn.title = "Do'stlardan o'chirish";
     removeBtn.addEventListener('click', () => void this.handleFriendRemove(f.id, f.name, false));
 
-    actions.append(inviteBtn, removeBtn);
+    actions.append(chatBtn, inviteBtn, removeBtn);
     row.append(left, actions);
     return row;
+  }
+
+  private updateActiveDmHeader(): void {
+    const f = this.activeDmFriend;
+    if (!f) return;
+    const pres = this.formatPresenceText(f);
+    this.refs.friendsDmName.textContent = f.name;
+    this.refs.friendsDmSub.textContent = `${f.playerCode ? `#${f.playerCode} • ` : ''}${pres.text}`;
+    const sameRoom = Boolean(this.net.roomCode && f.roomCode === this.net.roomCode);
+    const cd = this.getInviteCooldownRemaining(f.id);
+    this.refs.friendsDmInvite.disabled = !f.online || sameRoom || cd > 0;
+    this.refs.friendsDmInvite.textContent = sameRoom
+      ? 'XONADA'
+      : cd > 0
+        ? `${cd}s`
+        : f.inGame
+          ? "SO'RASH"
+          : 'CHAQIRISH';
+  }
+
+  private async openFriendDm(friend: FriendEntry): Promise<void> {
+    this.activeDmFriend = friend;
+    this.dmUnreadByFriend.delete(friend.id);
+    this.updateFriendsBadges();
+    this.setFriendsStatus('');
+
+    this.refs.friendsTabs.classList.add('hidden');
+    this.refs.friendsDialog.querySelectorAll<HTMLElement>('.f-pane').forEach((p) => {
+      p.classList.remove('active');
+    });
+    this.refs.friendsDmPanel.classList.remove('hidden');
+    this.updateActiveDmHeader();
+    this.refs.friendsDmMessages.innerHTML = '<div class="mp-empty">Yuklanmoqda...</div>';
+    this.refs.friendsDmInput.focus();
+
+    try {
+      const history = await this.accountManager.fetchDirectMessages(friend.id);
+      this.dmHistory.set(friend.id, history);
+    } catch (err) {
+      this.setFriendsStatus(err instanceof Error ? err.message : "Chatni yuklab bo'lmadi", 'error');
+    }
+    if (this.activeDmFriend?.id === friend.id) {
+      this.renderActiveDmMessages();
+    }
+  }
+
+  private closeFriendDm(restoreTab: boolean): void {
+    this.activeDmFriend = null;
+    this.refs.friendsDmPanel.classList.add('hidden');
+    this.refs.friendsTabs.classList.remove('hidden');
+    if (restoreTab) {
+      this.refs.friendsDialog.querySelectorAll<HTMLElement>('.f-pane').forEach((pane) => {
+        pane.classList.toggle('active', pane.dataset.fpane === this.activeFriendsTab);
+      });
+      this.renderFriendsUI();
+    }
+  }
+
+  private renderActiveDmMessages(): void {
+    const f = this.activeDmFriend;
+    if (!f) return;
+    const list = this.dmHistory.get(f.id) ?? [];
+    const box = this.refs.friendsDmMessages;
+    box.innerHTML = '';
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'mp-empty';
+      empty.textContent = `${f.name} bilan suhbatni boshlang!`;
+      box.appendChild(empty);
+      return;
+    }
+    const myId = this.accountManager.account?.id;
+    for (const m of list) {
+      const item = document.createElement('div');
+      item.className = `f-dm-msg${m.senderId === myId ? ' mine' : ''}`;
+      const body = document.createElement('div');
+      body.className = 'f-dm-msg-body';
+      body.textContent = m.body;
+      const time = document.createElement('div');
+      time.className = 'f-dm-msg-time';
+      try {
+        const dt = new Date(m.createdAt);
+        time.textContent = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      } catch {
+        time.textContent = '';
+      }
+      item.append(body, time);
+      box.appendChild(item);
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+
+  private sendActiveDm(): void {
+    const f = this.activeDmFriend;
+    if (!f || !this.accountManager.token) return;
+    const text = this.refs.friendsDmInput.value.trim();
+    if (!text) return;
+    this.refs.friendsDmInput.value = '';
+    this.ensurePresenceConnected();
+    this.net.send({
+      type: 'dm_chat',
+      targetAccountId: f.id,
+      body: text,
+      token: this.accountManager.token,
+    });
+  }
+
+  private sendRoomChatFromInput(input: HTMLInputElement): void {
+    const text = input.value.trim();
+    if (!text || !this.net.roomCode) return;
+    input.value = '';
+    this.net.send({ type: 'room_chat', body: text });
+  }
+
+  private renderRoomChatList(): void {
+    const listEl = this.refs.mpRoomChatList;
+    listEl.innerHTML = '';
+    if (this.roomChatHistory.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'mp-chat-empty';
+      empty.textContent = "Xonadagi o'yinchilar bilan suhbatlashing...";
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const m of this.roomChatHistory) {
+      const line = document.createElement('div');
+      line.className = 'mp-chat-line';
+      const author = document.createElement('span');
+      author.className = `chat-author ${m.team === 0 ? 'blue' : 'red'}`;
+      author.textContent = `${m.senderName}:`;
+      const text = document.createTextNode(m.body);
+      line.append(author, text);
+      listEl.appendChild(line);
+    }
+    listEl.scrollTop = listEl.scrollHeight;
+  }
+
+  private pushHudChatMessage(m: RoomChatMsg): void {
+    const item = document.createElement('div');
+    const isEnemy = m.team !== this.myTeam;
+    item.className = `hud-chat-item${isEnemy ? ' enemy' : ''}`;
+    const strong = document.createElement('strong');
+    strong.textContent = `${m.senderName}:`;
+    item.append(strong, document.createTextNode(m.body));
+    this.refs.hudChatFeed.appendChild(item);
+    while (this.refs.hudChatFeed.children.length > 5) {
+      this.refs.hudChatFeed.firstChild?.remove();
+    }
+    setTimeout(() => {
+      if (!this.hudChatOpen) item.remove();
+    }, 10500);
+  }
+
+  private syncHudChatVisibility(): void {
+    const show = this.gameMode === 'online' && this.onlineMatchActive && this.phase !== 'menu';
+    this.refs.hudChatBox.classList.toggle('hidden', !show);
+    this.refs.hudChatBtn.classList.toggle('hidden', !show);
+    if (!show) this.closeHudChat();
+  }
+
+  private openHudChat(): void {
+    if (this.gameMode !== 'online' || !this.onlineMatchActive || this.phase === 'menu') return;
+    this.hudChatOpen = true;
+    this.player.clearInputs();
+    this.weapons.clearInput();
+    this.refs.hudChatBox.classList.add('open');
+    this.refs.hudChatForm.classList.remove('hidden');
+    this.refs.hudChatInput.value = '';
+    this.refs.hudChatInput.focus();
+  }
+
+  private closeHudChat(): void {
+    if (!this.hudChatOpen && this.refs.hudChatForm.classList.contains('hidden')) return;
+    this.hudChatOpen = false;
+    this.refs.hudChatBox.classList.remove('open');
+    this.refs.hudChatForm.classList.add('hidden');
+    this.refs.hudChatInput.blur();
   }
 
   private async runPlayerSearch(): Promise<void> {
@@ -2307,16 +2716,16 @@ export class RivalsGame {
       const row = document.createElement('div');
       row.className = 'f-row';
 
+      const pres = this.formatPresenceText(p);
       const left = document.createElement('div');
       left.className = 'f-row-left';
-      left.appendChild(this.createFriendAvatarEl(p.name, p.online, p.inRoom));
+      left.appendChild(this.createFriendAvatarEl(p.name, p.online, pres.busy));
 
       const meta = document.createElement('div');
       meta.className = 'f-meta';
       const nm = document.createElement('div');
       nm.className = 'f-name';
-      nm.textContent = p.name;
-      const pres = this.formatPresenceText(p);
+      this.appendNameWithId(nm, p.name, p.playerCode);
       const sub = document.createElement('div');
       sub.className = `f-sub ${pres.cls}`;
       sub.textContent = pres.text;
@@ -2406,15 +2815,23 @@ export class RivalsGame {
       this.setFriendsStatus('Avval akkauntga kiring!', 'error');
       return;
     }
-    this.setFriendsStatus(`${friend.name} chaqirilmoqda...`);
+    const cd = this.getInviteCooldownRemaining(friend.id);
+    if (cd > 0) {
+      this.setFriendsStatus(
+        `So'rovni juda tez yuboryapsiz! ${cd} soniyadan keyin qayta urinib ko'ring.`,
+        'error'
+      );
+      return;
+    }
+    this.setFriendsStatus(`${friend.name} ga "Men bilan o'ynaysizmi?" yuborilmoqda...`);
     try {
       await this.net.connect();
     } catch {
       this.setFriendsStatus('Serverga ulanib bo‘lmadi.', 'error');
       return;
     }
-    const rawName = this.refs.playerNameInput.value.trim();
-    this.localName = rawName || this.accountManager.account.name || 'SIZ';
+    const rawName = sanitizeNicknameInput(this.refs.playerNameInput.value);
+    this.localName = rawName.length >= 2 ? rawName : this.accountManager.account.name || 'SIZ';
     this.net.send({
       type: 'invite_friend',
       targetAccountId: friend.id,
@@ -2426,9 +2843,16 @@ export class RivalsGame {
 
   private showInviteToast(invite: LobbyInviteMsg): void {
     this.activeToastInvite = invite;
-    this.inviteToastTimer = 18;
-    this.refs.inviteToastTitle.textContent = `${invite.hostName} sizni xonaga chaqirdi`;
-    this.refs.inviteToastSub.textContent = `${MAP_NAMES[invite.mapId] ?? invite.mapId} • KOD: ${invite.roomCode} (${invite.playerCount}/${invite.maxPlayers})`;
+    this.inviteToastTimer = 20;
+    const recipientInGame = this.phase !== 'menu';
+    const showHotkeys = recipientInGame && !this.useTouch();
+    this.refs.inviteToast.classList.toggle('in-game-compact', recipientInGame);
+    this.refs.inviteToastKicker.textContent = recipientInGame ? "O'YIN SO'ROVI" : 'XONAGA CHAQIRUV';
+    this.refs.inviteToastTitle.textContent = `${invite.hostName}: "${invite.promptText || "Men bilan o'ynaysizmi?"}"`;
+    this.refs.inviteToastSub.textContent = `${MAP_NAMES[invite.mapId] ?? invite.mapId} • Xona: ${invite.roomCode}${showHotkeys ? " • [Y] Kutib turing  [N] Yo'q" : ''}`;
+    this.refs.inviteAcceptBtn.classList.toggle('hidden', recipientInGame);
+    this.refs.inviteWaitBtn.textContent = showHotkeys ? 'Ha, kutib turing [Y]' : 'Ha, kutib turing';
+    this.refs.inviteDeclineBtn.textContent = showHotkeys ? "Yo'q, hozir emas [N]" : "Yo'q, hozir emas";
     this.refs.inviteToast.classList.remove('hidden');
   }
 
@@ -2436,6 +2860,37 @@ export class RivalsGame {
     this.activeToastInvite = null;
     this.inviteToastTimer = 0;
     this.refs.inviteToast.classList.add('hidden');
+  }
+
+  private showReplyToast(kicker: string, text: string, tone: 'ok' | 'muted' = 'ok', durationSec = 8): void {
+    this.replyToastTimer = durationSec;
+    this.refs.replyToastKicker.textContent = kicker;
+    this.refs.replyToastText.textContent = text;
+    this.refs.replyToast.classList.toggle('declined', tone === 'muted');
+    this.refs.replyToast.classList.remove('hidden');
+  }
+
+  private hideReplyToast(): void {
+    this.replyToastTimer = 0;
+    this.refs.replyToast.classList.add('hidden');
+  }
+
+  private replyWaitToInvite(invite: LobbyInviteMsg): void {
+    if (this.activeToastInvite?.roomCode === invite.roomCode) {
+      this.hideInviteToast();
+    }
+    this.net.send({
+      type: 'play_request_reply',
+      hostAccountId: invite.hostAccountId,
+      roomCode: invite.roomCode,
+      reply: 'wait',
+    });
+    this.showReplyToast(
+      'JAVOB YUBORILDI',
+      `${invite.hostName} ga "Ha, kutib turing" yuborildi (Xona So'rovlarda saqlandi)`,
+      'ok',
+      6
+    );
   }
 
   private async acceptLobbyInvite(invite: LobbyInviteMsg): Promise<void> {
@@ -2485,9 +2940,10 @@ export class RivalsGame {
       this.hideInviteToast();
     }
     this.net.send({
-      type: 'decline_invite',
+      type: 'play_request_reply',
       hostAccountId: invite.hostAccountId,
       roomCode: invite.roomCode,
+      reply: 'decline',
     });
     this.updateFriendsBadges();
     this.renderFriendsUI();
@@ -2579,6 +3035,7 @@ export class RivalsGame {
     const isGoogle = acc.provider === 'google';
     this.setAvatarContent(this.refs.profAvatar, acc);
     this.refs.profName.textContent = acc.name;
+    this.refs.profPlayerCode.textContent = acc.playerCode || '--------';
     this.refs.profProviderBadge.textContent = isGoogle ? 'GOOGLE' : 'GHOST';
     this.refs.profProviderBadge.className = `acc-bar-badge ${isGoogle ? 'google' : 'ghost'}`;
     this.refs.profEmail.textContent = isGoogle
@@ -3363,6 +3820,7 @@ export class RivalsGame {
   private handleServerMessage(msg: ServerMsg): void {
     if (msg.type === 'auth_ok') {
       this.accountManager.applyServerAccount(msg.account);
+      this.syncPresenceActivity(true);
       return;
     }
 
@@ -3406,14 +3864,18 @@ export class RivalsGame {
 
     if (msg.type === 'lobby_invite') {
       const invite: LobbyInviteMsg = {
+        requestId: msg.requestId,
         roomCode: msg.roomCode,
         mapId: msg.mapId,
         hostName: msg.hostName,
         hostAccountId: msg.hostAccountId,
+        hostPlayerCode: msg.hostPlayerCode,
         hostLevel: msg.hostLevel,
         locked: msg.locked,
         playerCount: msg.playerCount,
         maxPlayers: msg.maxPlayers,
+        promptText: msg.promptText || "Men bilan o'ynaysizmi?",
+        targetInGame: msg.targetInGame,
       };
       this.pendingInvites = [
         invite,
@@ -3429,27 +3891,99 @@ export class RivalsGame {
     }
 
     if (msg.type === 'invite_sent') {
-      const okMsg = `Chaqiruv yuborildi! Xona kodi: ${msg.roomCode}`;
+      if (msg.cooldownSec && msg.targetAccountId) {
+        this.inviteCooldownUntil.set(msg.targetAccountId, Date.now() + msg.cooldownSec * 1000);
+      }
+      const okMsg = msg.targetInGame
+        ? `"Men bilan o'ynaysizmi?" so'rovi o'yindagi do'stingizga yuborildi (Xona: ${msg.roomCode}).`
+        : `Chaqiruv yuborildi! Xona kodi: ${msg.roomCode}`;
       this.refs.mpStatus.textContent = okMsg;
       if (this.refs.friendsDialog.open) {
         this.setFriendsStatus(okMsg, 'success');
+        this.renderFriendsUI();
+        this.updateActiveDmHeader();
+      }
+      return;
+    }
+
+    if (msg.type === 'invite_reply') {
+      this.audio.playSwitch();
+      const text = `${msg.fromName}: "${msg.replyText}"`;
+      this.refs.mpStatus.textContent = text;
+      this.showReplyToast(
+        "DO'ST JAVOBI",
+        text,
+        msg.reply === 'wait' ? 'ok' : 'muted',
+        9
+      );
+      if (this.refs.friendsDialog.open) {
+        this.setFriendsStatus(text, msg.reply === 'wait' ? 'success' : '');
       }
       return;
     }
 
     if (msg.type === 'invite_declined') {
-      const decMsg = `${msg.fromName} xona chaqiruvini rad etdi.`;
+      const decMsg = `${msg.fromName}: "Yo'q, hozir emas"`;
       this.refs.mpStatus.textContent = decMsg;
+      this.showReplyToast("DO'ST JAVOBI", decMsg, 'muted', 7);
       if (this.refs.friendsDialog.open) {
         this.setFriendsStatus(decMsg);
       }
       return;
     }
 
+    if (msg.type === 'dm_message') {
+      const dm = msg.message;
+      const myId = this.accountManager.account?.id;
+      const peerId = dm.senderId === myId ? dm.recipientId : dm.senderId;
+      const list = this.dmHistory.get(peerId) ?? [];
+      if (!list.some((x) => x.id === dm.id)) {
+        list.push(dm);
+        if (list.length > 80) list.shift();
+        this.dmHistory.set(peerId, list);
+      }
+      if (this.refs.friendsDialog.open && this.activeDmFriend?.id === peerId) {
+        this.renderActiveDmMessages();
+      } else if (dm.senderId !== myId) {
+        this.dmUnreadByFriend.set(peerId, (this.dmUnreadByFriend.get(peerId) ?? 0) + 1);
+        this.updateFriendsBadges();
+        this.audio.playSwitch();
+        this.showReplyToast(
+          `XABAR • ${dm.senderName}`,
+          dm.body.length > 70 ? `${dm.body.slice(0, 70)}...` : dm.body,
+          'ok',
+          6
+        );
+        if (this.refs.friendsDialog.open) {
+          this.renderFriendsUI();
+        }
+      }
+      return;
+    }
+
+    if (msg.type === 'room_chat_msg') {
+      this.roomChatHistory.push(msg.message);
+      if (this.roomChatHistory.length > 40) this.roomChatHistory.shift();
+      this.renderRoomChatList();
+      if (this.gameMode === 'online' && this.onlineMatchActive && this.phase !== 'menu') {
+        this.pushHudChatMessage(msg.message);
+      }
+      return;
+    }
+
     if (msg.type === 'error') {
+      if (msg.code === 'RATE_LIMITED' && msg.scope === 'invite' && msg.targetAccountId && msg.retryAfterSec) {
+        this.inviteCooldownUntil.set(msg.targetAccountId, Date.now() + msg.retryAfterSec * 1000);
+        if (this.refs.friendsDialog.open) {
+          this.renderFriendsUI();
+          this.updateActiveDmHeader();
+        }
+      }
       this.refs.mpStatus.textContent = msg.message;
       if (this.refs.friendsDialog.open) {
         this.setFriendsStatus(msg.message, 'error');
+      } else if (msg.code === 'CHAT_RATE_LIMITED' || msg.code === 'RATE_LIMITED') {
+        this.showReplyToast('CHEKLOV', msg.message, 'muted', 4);
       }
       if (msg.code === 'BAD_PASSWORD' && msg.roomCode) {
         this.openPasswordPrompt(msg.roomCode);
@@ -3468,6 +4002,9 @@ export class RivalsGame {
       if (msg.botDifficulty) this.onlineBotDifficulty = msg.botDifficulty;
       this.teamScores = [msg.teamScores[0], msg.teamScores[1]];
       if (msg.round) this.roundNumber = msg.round;
+      this.roomChatHistory = Array.isArray(msg.chatHistory) ? [...msg.chatHistory] : [];
+      this.renderRoomChatList();
+      this.refs.hudChatFeed.innerHTML = '';
       if (isValidMapId(msg.mapId) && msg.mapId !== this.currentMapId) {
         this.switchMap(msg.mapId, false);
       }
@@ -3575,6 +4112,8 @@ export class RivalsGame {
       this.updateMapSelectorVisibility();
       this.updateHpHud();
       this.updateScoreboard();
+      this.syncHudChatVisibility();
+      this.syncPresenceActivity();
       this.clearRespawnCurtain();
       this.showBanner(
         this.onlineSpectating ? 'KUZATISH' : '3',
@@ -4002,6 +4541,7 @@ export class RivalsGame {
 
   private enterPlaySession(): void {
     this.httpPingTimer = 0;
+    this.syncHudChatVisibility();
     if (this.useTouch()) {
       this.isLocked = true;
       this.lobbyStage.group.visible = false;
@@ -4160,6 +4700,10 @@ export class RivalsGame {
 
     this.isLocked = false;
     this.phase = 'menu';
+    this.roomChatHistory = [];
+    this.refs.hudChatFeed.innerHTML = '';
+    this.syncHudChatVisibility();
+    this.syncPresenceActivity();
     this.refs.hud.classList.add('hidden');
     this.refs.worldUi.classList.add('hidden');
     this.refs.overlay.classList.remove('hidden');
@@ -4197,6 +4741,8 @@ export class RivalsGame {
     this.weapons.setTargets(this.trainingTargetsEnabled ? this.trainingRange.targets : []);
 
     this.phase = 'playing';
+    this.syncHudChatVisibility();
+    this.syncPresenceActivity();
     this.updateHpHud();
     this.updateScoreboard();
     this.showBanner(
@@ -4241,6 +4787,8 @@ export class RivalsGame {
     this.phase = 'countdown';
     this.phaseTimer = 2.6;
     this.lastCountdownInt = -1;
+    this.syncHudChatVisibility();
+    this.syncPresenceActivity();
     this.updateHpHud();
     this.updateScoreboard();
     this.clearRespawnCurtain();
@@ -4265,6 +4813,52 @@ export class RivalsGame {
           target.tagName === 'SELECT' ||
           target.isContentEditable)
     );
+
+    // Close in-game HUD chat cleanly on Escape without triggering game actions
+    if (this.hudChatOpen && e.code === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeHudChat();
+      return;
+    }
+
+    // Quick-reply hotkeys [Y] ("Ha, kutib turing") / [N] ("Yo'q, hozir emas") while in-game
+    if (
+      !typingInInput &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      this.activeToastInvite &&
+      this.phase !== 'menu'
+    ) {
+      if (e.code === 'KeyY') {
+        e.preventDefault();
+        this.replyWaitToInvite(this.activeToastInvite);
+        return;
+      }
+      if (e.code === 'KeyN') {
+        e.preventDefault();
+        this.declineLobbyInvite(this.activeToastInvite);
+        return;
+      }
+    }
+
+    // Open in-game Online Match Chat on [T]
+    if (
+      !typingInInput &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      this.isLocked &&
+      this.gameMode === 'online' &&
+      this.onlineMatchActive &&
+      this.phase !== 'menu' &&
+      e.code === 'KeyT'
+    ) {
+      e.preventDefault();
+      this.openHudChat();
+      return;
+    }
 
     // Block browser shortcuts (Ctrl+W, Ctrl+R, Ctrl+S, Ctrl+D, Ctrl+A, Ctrl+T, Ctrl+F, Ctrl+1..6)
     // while actively playing so crouching with Ctrl + WASD/R/1-6 never interrupts or closes the game.
@@ -4948,6 +5542,7 @@ export class RivalsGame {
   private handleSessionPaused(): void {
     this.unlockGameKeyboard();
     this.hideRelockPrompt();
+    this.closeHudChat();
     this.tabBoardHeld = false;
     this.tabBoardToggled = false;
     this.syncTabScoreboardVisibility();
@@ -5073,11 +5668,26 @@ export class RivalsGame {
       this.refs.damageVignette.style.opacity = vigOpacity;
     }
 
-    // Auto-dismiss floating invite toast (invite remains saved in Friends -> Requests tab)
-    if (this.inviteToastTimer > 0) {
+    // Auto-dismiss floating invite toast (paused while keyboard focus is inside; invite stays in Requests tab)
+    if (this.inviteToastTimer > 0 && !this.refs.inviteToast.matches(':focus-within')) {
       this.inviteToastTimer -= dt;
       if (this.inviteToastTimer <= 0) {
         this.hideInviteToast();
+      }
+    }
+    if (this.replyToastTimer > 0 && !this.refs.replyToast.matches(':focus-within')) {
+      this.replyToastTimer -= dt;
+      if (this.replyToastTimer <= 0) {
+        this.hideReplyToast();
+      }
+    }
+    // Live 1s countdown refresh for anti-spam invite buttons while Friends modal is open
+    if (this.refs.friendsDialog.open && this.inviteCooldownUntil.size > 0) {
+      this.inviteCooldownUiTick += dt;
+      if (this.inviteCooldownUiTick >= 1.0) {
+        this.inviteCooldownUiTick = 0;
+        if (this.activeDmFriend) this.updateActiveDmHeader();
+        else if (this.activeFriendsTab === 'list') this.renderFriendsUI();
       }
     }
 
@@ -5135,10 +5745,12 @@ export class RivalsGame {
         }
       }
 
-      const combatActive = this.phase === 'playing' && !(isOnline && this.onlineSpectating);
+      const combatActive =
+        this.phase === 'playing' && !(isOnline && this.onlineSpectating) && !this.hudChatOpen;
       const playerCanMove =
-        (this.phase === 'playing' && !(isOnline && this.onlineSpectating)) ||
-        (this.phase === 'round_end' && !this.player.dead && !(isOnline && this.onlineSpectating));
+        !this.hudChatOpen &&
+        ((this.phase === 'playing' && !(isOnline && this.onlineSpectating)) ||
+          (this.phase === 'round_end' && !this.player.dead && !(isOnline && this.onlineSpectating)));
 
       if (this.useTouch()) {
         this.player.setTouchMove(this.touch.moveX, this.touch.moveY, this.touch.sprint);

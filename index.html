@@ -70,6 +70,11 @@
           <div class="hud-top-actions" id="fps-group">
             <div class="hud-pill hud-ping" id="ping-counter" title="Server ping">-- ms</div>
             <div class="hud-pill hud-fps" id="fps-counter" title="Diagnostika">60 FPS</div>
+            <button id="hud-chat-btn" class="pause-btn hud-chat-toggle hidden" type="button" aria-label="Chat">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+              </svg>
+            </button>
             <button id="pause-btn" class="pause-btn hidden" type="button" aria-label="Pauza">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
                 <rect x="6" y="4" width="4" height="16" rx="1"/>
@@ -80,6 +85,22 @@
           <div class="perf-diag hidden" id="perf-diag"></div>
           <div id="kill-feed" class="kill-feed"></div>
         </div>
+      </div>
+
+      <!-- Online In-Game Chat Overlay (press T on PC or tap Chat icon on mobile) -->
+      <div id="hud-chat-box" class="hud-chat-box hidden">
+        <div id="hud-chat-feed" class="hud-chat-feed" aria-live="polite"></div>
+        <form id="hud-chat-form" class="hud-chat-form hidden" novalidate>
+          <input
+            id="hud-chat-input"
+            class="hud-chat-input"
+            type="text"
+            maxlength="200"
+            autocomplete="off"
+            placeholder="Xabar yozing (Enter)..."
+          />
+          <button class="hud-chat-send" type="submit" aria-label="Yuborish">➤</button>
+        </form>
       </div>
 
       <!-- Directional Damage Indicator -->
@@ -536,7 +557,18 @@
 
                 <div class="mp-profile-row">
                   <div class="mp-avatar" id="mp-local-avatar">S</div>
-                  <input id="player-name-input" class="mp-input" type="text" maxlength="14" placeholder="Ismingiz (masalan: Ali)" />
+                  <input
+                    id="player-name-input"
+                    class="mp-input"
+                    type="text"
+                    maxlength="12"
+                    pattern="[A-Za-z0-9_]{2,12}"
+                    autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    placeholder="Nik (A-Z, 0-9, _)"
+                  />
                 </div>
 
                 <div class="mp-sublabel">XONA TURI</div>
@@ -637,6 +669,25 @@
                     </div>
                   </div>
                 </div>
+              </div>
+
+              <!-- Online Room Chat -->
+              <div class="mp-room-chat" id="mp-room-chat">
+                <div class="mp-room-chat-head">XONA CHATI</div>
+                <div class="mp-room-chat-list" id="mp-room-chat-list">
+                  <div class="mp-chat-empty">Xonadagi o'yinchilar bilan suhbatlashing...</div>
+                </div>
+                <form class="mp-room-chat-form" id="mp-room-chat-form" novalidate>
+                  <input
+                    id="mp-room-chat-input"
+                    class="mp-input mp-chat-input"
+                    type="text"
+                    maxlength="200"
+                    autocomplete="off"
+                    placeholder="Xonaga yozish..."
+                  />
+                  <button class="mp-copy-btn" type="submit" aria-label="Yuborish">➤</button>
+                </form>
               </div>
 
               <div class="mp-actions mp-room-footer">
@@ -832,6 +883,7 @@
             <div class="ctrl-item"><kbd>Space</kbd><span>Sakrash</span></div>
             <div class="ctrl-item"><kbd>ESC</kbd><span>Pauza / Sozlamalar</span></div>
             <div class="ctrl-item"><kbd>Ctrl</kbd><span>O'tirish</span></div>
+            <div class="ctrl-item"><kbd>T</kbd><span>Online Chat</span></div>
           </div>
         </section>
 
@@ -878,12 +930,14 @@
 
           <form id="ghost-auth-form" class="acc-form" method="post" action="/api/auth/ghost" novalidate>
             <div class="acc-field">
-              <label for="ghost-name-input">O'yinchi nomi (ixtiyoriy)</label>
+              <label for="ghost-name-input">O'yinchi niki (ixtiyoriy)</label>
+              <span id="ghost-name-help" class="acc-field-help">2–12 belgi: faqat harf (A-Z), son (0-9) va _ (bo'sh qoldirsa avtomatik).</span>
               <input
                 id="ghost-name-input"
                 name="nickname"
                 type="text"
-                maxlength="16"
+                maxlength="12"
+                pattern="[A-Za-z0-9_]{2,12}"
                 autocomplete="nickname"
                 autocorrect="off"
                 autocapitalize="none"
@@ -893,7 +947,6 @@
                 placeholder="Masalan: Ghost_Pro"
                 autofocus
               />
-              <span id="ghost-name-help" class="acc-field-help">Bo'sh qoldirsangiz avtomatik Ghost nomi yaratiladi (2–16 belgi).</span>
             </div>
             <button id="ghost-submit-btn" class="acc-btn primary" type="submit">
               GHOST AKKAUNT BILAN KIRISH
@@ -951,6 +1004,10 @@
             <div class="prof-name-line">
               <strong id="prof-name">Ghost</strong>
               <span class="acc-bar-badge ghost" id="prof-provider-badge">GHOST</span>
+            </div>
+            <div class="prof-id-row">
+              <span class="prof-id-pill">ID: <strong id="prof-player-code">--------</strong></span>
+              <button id="prof-copy-id-btn" class="mp-copy-btn prof-copy-id-btn" type="button">NUSXALASH</button>
             </div>
             <div class="prof-email" id="prof-email">Ghost akkaunt (qurilmada saqlangan)</div>
           </div>
@@ -1012,7 +1069,8 @@
         <!-- Edit Nickname Form -->
         <form id="profile-name-form" class="acc-form prof-rename-form" method="post" action="/api/account/profile" novalidate>
           <div class="acc-field">
-            <label for="profile-name-input">O'yinchi nomini o'zgartirish</label>
+            <label for="profile-name-input">O'yinchi nikini o'zgartirish</label>
+            <span id="profile-name-help" class="acc-field-help">2–12 belgi: faqat harflar (A-Z), sonlar (0-9) va pastga chiziqcha (_).</span>
             <div class="prof-rename-row">
               <input
                 id="profile-name-input"
@@ -1020,7 +1078,8 @@
                 type="text"
                 required
                 minlength="2"
-                maxlength="16"
+                maxlength="12"
+                pattern="[A-Za-z0-9_]{2,12}"
                 autocomplete="nickname"
                 autocorrect="off"
                 autocapitalize="none"
@@ -1030,7 +1089,6 @@
               />
               <button id="profile-name-save-btn" class="acc-btn primary compact" type="submit">SAQLASH</button>
             </div>
-            <span id="profile-name-help" class="acc-field-help">2–16 ta belgi. Online xonalarda ham shu ism ko'rinadi.</span>
           </div>
         </form>
 
@@ -1065,26 +1123,37 @@
       </div>
     </dialog>
 
-    <!-- Real-Time Floating Lobby Invite Banner -->
-    <div id="invite-toast" class="invite-toast hidden" role="status" aria-live="polite">
-      <div class="invite-toast-meta">
-        <span class="invite-toast-kicker">XONAGA CHAQIRUV</span>
-        <strong class="invite-toast-title" id="invite-toast-title">Do'stingiz sizni chaqirdi</strong>
-        <span class="invite-toast-sub" id="invite-toast-sub">ARENA • KOD: ----</span>
+    <!-- Top-of-Screen Real-Time Play Request & Reply Notification Region -->
+    <div class="top-notify-stack" role="region" aria-label="Bildirishnomalar">
+      <div id="invite-toast" class="invite-toast hidden" role="status" aria-live="polite">
+        <div class="invite-toast-meta">
+          <span class="invite-toast-kicker" id="invite-toast-kicker">O'YIN SO'ROVI</span>
+          <strong class="invite-toast-title" id="invite-toast-title">Do'stingiz: "Men bilan o'ynaysizmi?"</strong>
+          <span class="invite-toast-sub" id="invite-toast-sub">ARENA • KOD: ----</span>
+        </div>
+        <div class="invite-toast-actions">
+          <button id="invite-accept-btn" class="acc-btn primary compact" type="button">KIRISH</button>
+          <button id="invite-wait-btn" class="acc-btn wait-btn compact" type="button">Ha, kutib turing</button>
+          <button id="invite-decline-btn" class="acc-btn secondary compact" type="button">Yo'q, hozir emas</button>
+        </div>
       </div>
-      <div class="invite-toast-actions">
-        <button id="invite-accept-btn" class="acc-btn primary compact" type="button">QABUL</button>
-        <button id="invite-decline-btn" class="acc-btn secondary compact" type="button">RAD</button>
+
+      <div id="reply-toast" class="reply-toast hidden" role="status" aria-live="polite">
+        <div class="reply-toast-body">
+          <span class="reply-toast-kicker" id="reply-toast-kicker">DO'ST JAVOBI</span>
+          <strong class="reply-toast-text" id="reply-toast-text"></strong>
+        </div>
+        <button id="reply-toast-close" class="reply-toast-close" type="button" aria-label="Yopish">✕</button>
       </div>
     </div>
 
-    <!-- Friends, Requests & Lobby Invite Modal -->
+    <!-- Friends, Requests, Private Chat & Lobby Invite Modal -->
     <dialog id="friends-dialog" class="acc-dialog friends-dialog" closedby="any" aria-labelledby="friends-dialog-title">
       <div class="acc-dialog-card">
         <div class="acc-dialog-head">
           <div>
             <div class="acc-kicker">RIVALS 3D • IJTIMOIY</div>
-            <h1 class="acc-dialog-title" id="friends-dialog-title">DO'STLAR VA CHAQIRUVLAR</h1>
+            <h1 class="acc-dialog-title" id="friends-dialog-title">DO'STLAR VA CHAT</h1>
           </div>
           <button id="friends-dialog-close" class="acc-close-btn" type="button" aria-label="Yopish">✕</button>
         </div>
@@ -1106,9 +1175,33 @@
           </div>
         </div>
 
+        <!-- Embedded 1-on-1 Friend DM Chat Panel (opens when clicking CHAT on a friend) -->
+        <div class="f-dm-panel hidden" id="friends-dm-panel">
+          <div class="f-dm-head">
+            <button id="friends-dm-back" class="mp-copy-btn" type="button">← ORQAGA</button>
+            <div class="f-dm-peer">
+              <strong id="friends-dm-name">Do'st</strong>
+              <span id="friends-dm-sub">ID: --------</span>
+            </div>
+            <button id="friends-dm-invite" class="acc-btn primary compact" type="button">CHAQIRISH</button>
+          </div>
+          <div class="f-dm-messages" id="friends-dm-messages" aria-live="polite"></div>
+          <form id="friends-dm-form" class="f-dm-form" novalidate>
+            <input
+              id="friends-dm-input"
+              class="mp-input"
+              type="text"
+              maxlength="200"
+              autocomplete="off"
+              placeholder="Xabar yozing..."
+            />
+            <button id="friends-dm-send" class="acc-btn primary compact" type="submit">YUBORISH</button>
+          </form>
+        </div>
+
         <!-- Tab 2: Pending Invites & Friend Requests -->
         <div class="f-pane" data-fpane="requests">
-          <div class="f-section-lbl hidden" id="friends-invites-lbl">XONAGA CHAQIRUVLAR</div>
+          <div class="f-section-lbl hidden" id="friends-invites-lbl">O'YINGA CHAQIRUVLAR</div>
           <div class="f-list" id="friends-invites-list"></div>
           <div class="f-section-lbl">KIRUVCHI DO'STLIK SO'ROVLARI</div>
           <div class="f-list" id="friends-incoming-list">
@@ -1129,19 +1222,21 @@
               type="text"
               maxlength="32"
               autocomplete="off"
-              placeholder="O'yinchi ismi yoki ID..."
+              placeholder="O'yinchi niki yoki 8 xonali ID..."
             />
             <button id="friends-search-btn" class="acc-btn primary compact" type="submit">QIDIRISH</button>
           </form>
           <div class="f-list" id="friends-search-list">
-            <div class="mp-empty">O'yinchilarni topish uchun ism kiriting</div>
+            <div class="mp-empty">O'yinchilarni topish uchun nik yoki ID kiriting</div>
           </div>
         </div>
 
         <div id="friends-status" class="acc-status" role="status" aria-live="polite"></div>
 
         <div class="f-my-id-bar">
-          <span class="f-my-id-text">Sizning profilingiz: <strong id="friends-my-name">Ghost</strong></span>
+          <span class="f-my-id-text">
+            Sizning ID: <strong id="friends-my-id">--------</strong> • <span id="friends-my-name">Ghost</span>
+          </span>
           <button id="friends-copy-id-btn" class="mp-copy-btn" type="button">ID NUSXALASH</button>
         </div>
       </div>

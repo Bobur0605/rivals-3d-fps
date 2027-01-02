@@ -65,29 +65,50 @@ function buildPgPoolConfig(rawUrl) {
   return { connectionString, ssl };
 }
 
+const NICKNAME_RE = /^[A-Za-z0-9_]{2,12}$/;
+const PLAYER_CODE_RE = /^[0-9]{8}$/;
+
+function generateCandidatePlayerCode() {
+  return String(crypto.randomInt(10_000_000, 100_000_000));
+}
+
 export function sanitizeDisplayName(raw, fallbackPrefix = 'Ghost') {
   const cleaned = String(raw || '')
-    .replace(/[\u0000-\u001f\u007f<>]/g, '')
-    .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 16);
+    .replace(/\s+/g, '_')
+    .replace(/[^A-Za-z0-9_]/g, '')
+    .slice(0, 12);
   if (cleaned.length >= 2) return cleaned;
+  const safePrefix = String(fallbackPrefix || 'Ghost')
+    .replace(/[^A-Za-z0-9_]/g, '')
+    .slice(0, 7) || 'Ghost';
   const suffix = String(crypto.randomInt(1000, 9999));
-  return `${fallbackPrefix}_${suffix}`;
+  return `${safePrefix}_${suffix}`.slice(0, 12);
 }
 
 export function validateEditableName(raw) {
-  const cleaned = String(raw || '')
-    .replace(/[\u0000-\u001f\u007f<>]/g, '')
+  const trimmed = String(raw ?? '').trim();
+  if (trimmed.length < 2) {
+    return { ok: false, error: "Nik kamida 2 ta belgidan iborat bo'lishi kerak" };
+  }
+  if (trimmed.length > 12) {
+    return { ok: false, error: "Nik ko'pi bilan 12 ta belgidan iborat bo'lishi kerak" };
+  }
+  if (!NICKNAME_RE.test(trimmed)) {
+    return {
+      ok: false,
+      error: "Nikda faqat harflar (A-Z), sonlar (0-9) va pastga chiziqcha (_) ishlatish mumkin",
+    };
+  }
+  return { ok: true, name: trimmed };
+}
+
+export function sanitizeChatBody(raw) {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
-  if (cleaned.length < 2) {
-    return { ok: false, error: "Ism kamida 2 ta belgidan iborat bo'lishi kerak" };
-  }
-  if (cleaned.length > 16) {
-    return { ok: false, error: "Ism ko'pi bilan 16 ta belgidan iborat bo'lishi kerak" };
-  }
-  return { ok: true, name: cleaned };
+    .trim()
+    .slice(0, 200);
 }
 
 function resolveSessionSecret() {
@@ -115,6 +136,7 @@ export function serializeAccount(record) {
   const lvl = computeLevelState(record.totalXp);
   return {
     id: record.id,
+    playerCode: record.playerCode || '',
     provider: record.provider === 'google' ? 'google' : 'ghost',
     name: record.name,
     email: record.email || null,
@@ -141,6 +163,7 @@ export function toPublicProfile(record) {
   const lvl = computeLevelState(record.totalXp);
   return {
     id: record.id,
+    playerCode: record.playerCode || '',
     name: record.name,
     level: lvl.level,
     provider: record.provider === 'google' ? 'google' : 'ghost',
@@ -158,7 +181,9 @@ export class AccountStore {
     this.pool = null;
     this.accounts = new Map();
     this.googleIndex = new Map();
+    this.playerCodeIndex = new Map();
     this.friendships = new Map();
+    this.directMessages = [];
     this.lastBotRewardAt = new Map();
     this.paths = resolveDataPaths();
     this.sessionSecret = resolveSessionSecret();
@@ -206,6 +231,7 @@ export class AccountStore {
           await candidatePool.query(`
             CREATE TABLE IF NOT EXISTS accounts (
               id TEXT PRIMARY KEY,
+              player_code TEXT UNIQUE,
               provider TEXT NOT NULL DEFAULT 'ghost',
               google_sub TEXT UNIQUE,
               email TEXT,
@@ -221,6 +247,42 @@ export class AccountStore {
               created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
               updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+          `);
+          await candidatePool.query('ALTER TABLE accounts ADD COLUMN IF NOT EXISTS player_code TEXT;');
+          await candidatePool.query(`
+            DO $$
+            DECLARE
+              rec RECORD;
+              candidate TEXT;
+            BEGIN
+              FOR rec IN SELECT id FROM accounts WHERE player_code IS NULL OR player_code = '' LOOP
+                LOOP
+                  candidate := LPAD(FLOOR(10000000 + RANDOM() * 90000000)::BIGINT::TEXT, 8, '0');
+                  EXIT WHEN NOT EXISTS (SELECT 1 FROM accounts WHERE player_code = candidate);
+                END LOOP;
+                UPDATE accounts SET player_code = candidate WHERE id = rec.id;
+              END LOOP;
+            END $$;
+          `);
+          await candidatePool.query('ALTER TABLE accounts ALTER COLUMN player_code SET NOT NULL;');
+          await candidatePool.query(`
+            DO $$
+            BEGIN
+              IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'accounts_player_code_key'
+                  AND conrelid = 'accounts'::regclass
+              ) THEN
+                ALTER TABLE accounts ADD CONSTRAINT accounts_player_code_key UNIQUE (player_code);
+              END IF;
+              IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'accounts_player_code_format'
+                  AND conrelid = 'accounts'::regclass
+              ) THEN
+                ALTER TABLE accounts ADD CONSTRAINT accounts_player_code_format CHECK (player_code ~ '^[0-9]{8}$');
+              END IF;
+            END $$;
           `);
           await candidatePool.query(
             'CREATE INDEX IF NOT EXISTS idx_accounts_updated_at ON accounts (updated_at DESC);'
@@ -265,6 +327,28 @@ export class AccountStore {
           );
           await candidatePool.query('ALTER TABLE friendships ENABLE ROW LEVEL SECURITY;');
 
+          await candidatePool.query(`
+            CREATE TABLE IF NOT EXISTS direct_messages (
+              id TEXT PRIMARY KEY,
+              sender_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+              recipient_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+              body TEXT NOT NULL,
+              created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              CONSTRAINT direct_messages_no_self CHECK (sender_id <> recipient_id),
+              CONSTRAINT direct_messages_body_len CHECK (char_length(body) BETWEEN 1 AND 200)
+            );
+          `);
+          await candidatePool.query(
+            'CREATE INDEX IF NOT EXISTS idx_dm_pair_created ON direct_messages (LEAST(sender_id, recipient_id), GREATEST(sender_id, recipient_id), created_at DESC);'
+          );
+          await candidatePool.query(
+            'CREATE INDEX IF NOT EXISTS idx_dm_sender ON direct_messages (sender_id);'
+          );
+          await candidatePool.query(
+            'CREATE INDEX IF NOT EXISTS idx_dm_recipient_created ON direct_messages (recipient_id, created_at DESC);'
+          );
+          await candidatePool.query('ALTER TABLE direct_messages ENABLE ROW LEVEL SECURITY;');
+
           this.pool = candidatePool;
           this.mode = 'postgres';
           this.lastPingAt = Date.now();
@@ -305,6 +389,7 @@ export class AccountStore {
     this.sessionSecret = resolveSessionSecret();
     const { dataDir, accountsFile, isCustom } = this.paths;
 
+    let backfilledJson = false;
     fs.mkdirSync(dataDir, { recursive: true });
     if (fs.existsSync(accountsFile)) {
       try {
@@ -313,7 +398,16 @@ export class AccountStore {
         const list = Array.isArray(parsed.accounts) ? parsed.accounts : [];
         for (const acc of list) {
           if (acc && acc.id) {
+            if (!PLAYER_CODE_RE.test(String(acc.playerCode || '')) || this.playerCodeIndex.has(acc.playerCode)) {
+              let code = generateCandidatePlayerCode();
+              while (this.playerCodeIndex.has(code)) {
+                code = generateCandidatePlayerCode();
+              }
+              acc.playerCode = code;
+              backfilledJson = true;
+            }
             this.accounts.set(acc.id, acc);
+            this.playerCodeIndex.set(acc.playerCode, acc.id);
             if (acc.googleSub) this.googleIndex.set(acc.googleSub, acc.id);
           }
         }
@@ -323,11 +417,18 @@ export class AccountStore {
             this.friendships.set(pairKey(f.requesterId, f.addresseeId), f);
           }
         }
+        const dmList = Array.isArray(parsed.directMessages) ? parsed.directMessages : [];
+        this.directMessages = dmList
+          .filter((m) => m && m.id && m.senderId && m.recipientId && typeof m.body === 'string')
+          .slice(-5000);
       } catch (err) {
         console.warn('[RIVALS] accounts.json o‘qishda xato, yangi baza yaratiladi:', err.message);
       }
     }
     this.mode = 'json';
+    if (backfilledJson) {
+      this.saveJson();
+    }
     console.log(`[RIVALS] Account storage: JSON (${accountsFile})`);
     if (process.env.RENDER && !isCustom) {
       console.warn(
@@ -405,6 +506,7 @@ export class AccountStore {
       {
         accounts: Array.from(this.accounts.values()),
         friendships: Array.from(this.friendships.values()),
+        directMessages: this.directMessages.slice(-5000),
       },
       null,
       2
@@ -417,6 +519,7 @@ export class AccountStore {
     if (!row) return null;
     return {
       id: row.id,
+      playerCode: row.player_code || '',
       provider: row.provider,
       googleSub: row.google_sub,
       email: row.email,
@@ -432,6 +535,19 @@ export class AccountStore {
       createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
       updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
     };
+  }
+
+  async allocateUniquePlayerCode() {
+    for (let i = 0; i < 30; i++) {
+      const code = generateCandidatePlayerCode();
+      if (this.mode === 'postgres') {
+        const res = await this.pool.query('SELECT 1 FROM accounts WHERE player_code = $1 LIMIT 1', [code]);
+        if (res.rowCount === 0) return code;
+      } else if (!this.playerCodeIndex.has(code)) {
+        return code;
+      }
+    }
+    throw new Error('Unikal o‘yinchi ID yaratishda xatolik yuz berdi');
   }
 
   createSessionToken(record) {
@@ -495,14 +611,28 @@ export class AccountStore {
   }
 
   async createGhostAccount(rawName) {
+    const trimmed = String(rawName ?? '').trim();
+    let finalName;
+    if (trimmed.length > 0) {
+      const check = validateEditableName(trimmed);
+      if (!check.ok) {
+        throw Object.assign(new Error(check.error), { statusCode: 400 });
+      }
+      finalName = check.name;
+    } else {
+      finalName = sanitizeDisplayName('', 'Ghost');
+    }
+
     const now = new Date().toISOString();
+    const playerCode = await this.allocateUniquePlayerCode();
     const record = {
       id: `acc_${crypto.randomUUID().replace(/-/g, '')}`,
+      playerCode,
       provider: 'ghost',
       googleSub: null,
       email: null,
       avatarUrl: null,
-      name: sanitizeDisplayName(rawName, 'Ghost'),
+      name: finalName,
       totalXp: 0,
       coins: 0,
       matchesPlayed: 0,
@@ -515,31 +645,44 @@ export class AccountStore {
     };
 
     if (this.mode === 'postgres') {
-      await this.pool.query(
-        `INSERT INTO accounts (
-          id, provider, google_sub, email, avatar_url, name,
-          total_xp, coins, matches_played, wins, kills, headshots, token_version, created_at, updated_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-        [
-          record.id,
-          record.provider,
-          record.googleSub,
-          record.email,
-          record.avatarUrl,
-          record.name,
-          record.totalXp,
-          record.coins,
-          record.matchesPlayed,
-          record.wins,
-          record.kills,
-          record.headshots,
-          record.tokenVersion,
-          record.createdAt,
-          record.updatedAt,
-        ]
-      );
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await this.pool.query(
+            `INSERT INTO accounts (
+              id, player_code, provider, google_sub, email, avatar_url, name,
+              total_xp, coins, matches_played, wins, kills, headshots, token_version, created_at, updated_at
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+            [
+              record.id,
+              record.playerCode,
+              record.provider,
+              record.googleSub,
+              record.email,
+              record.avatarUrl,
+              record.name,
+              record.totalXp,
+              record.coins,
+              record.matchesPlayed,
+              record.wins,
+              record.kills,
+              record.headshots,
+              record.tokenVersion,
+              record.createdAt,
+              record.updatedAt,
+            ]
+          );
+          break;
+        } catch (err) {
+          if (err?.code === '23505' && attempt < 2) {
+            record.playerCode = await this.allocateUniquePlayerCode();
+            continue;
+          }
+          throw err;
+        }
+      }
     } else {
       this.accounts.set(record.id, record);
+      this.playerCodeIndex.set(record.playerCode, record.id);
       this.saveJson();
     }
 
@@ -626,8 +769,10 @@ export class AccountStore {
     }
 
     // Create brand-new Google account
+    const playerCode = await this.allocateUniquePlayerCode();
     const record = {
       id: `acc_${crypto.randomUUID().replace(/-/g, '')}`,
+      playerCode,
       provider: 'google',
       googleSub: googleUser.sub,
       email: googleUser.email,
@@ -645,31 +790,44 @@ export class AccountStore {
     };
 
     if (this.mode === 'postgres') {
-      await this.pool.query(
-        `INSERT INTO accounts (
-          id, provider, google_sub, email, avatar_url, name,
-          total_xp, coins, matches_played, wins, kills, headshots, token_version, created_at, updated_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-        [
-          record.id,
-          record.provider,
-          record.googleSub,
-          record.email,
-          record.avatarUrl,
-          record.name,
-          record.totalXp,
-          record.coins,
-          record.matchesPlayed,
-          record.wins,
-          record.kills,
-          record.headshots,
-          record.tokenVersion,
-          record.createdAt,
-          record.updatedAt,
-        ]
-      );
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await this.pool.query(
+            `INSERT INTO accounts (
+              id, player_code, provider, google_sub, email, avatar_url, name,
+              total_xp, coins, matches_played, wins, kills, headshots, token_version, created_at, updated_at
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+            [
+              record.id,
+              record.playerCode,
+              record.provider,
+              record.googleSub,
+              record.email,
+              record.avatarUrl,
+              record.name,
+              record.totalXp,
+              record.coins,
+              record.matchesPlayed,
+              record.wins,
+              record.kills,
+              record.headshots,
+              record.tokenVersion,
+              record.createdAt,
+              record.updatedAt,
+            ]
+          );
+          break;
+        } catch (err) {
+          if (err?.code === '23505' && attempt < 2) {
+            record.playerCode = await this.allocateUniquePlayerCode();
+            continue;
+          }
+          throw err;
+        }
+      }
     } else {
       this.accounts.set(record.id, record);
+      this.playerCodeIndex.set(record.playerCode, record.id);
       this.googleIndex.set(record.googleSub, record.id);
       this.saveJson();
     }
@@ -831,7 +989,7 @@ export class AccountStore {
     if (this.mode === 'postgres') {
       const res = await this.pool.query(
         `SELECT f.id AS friendship_id, f.requester_id, f.addressee_id, f.status, f.updated_at AS f_updated_at,
-                a.id, a.provider, a.avatar_url, a.name, a.total_xp
+                a.id, a.player_code, a.provider, a.avatar_url, a.name, a.total_xp
          FROM friendships f
          JOIN accounts a ON a.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
          WHERE f.requester_id = $1 OR f.addressee_id = $1
@@ -841,6 +999,7 @@ export class AccountStore {
       for (const row of res.rows) {
         const profile = toPublicProfile({
           id: row.id,
+          playerCode: row.player_code,
           provider: row.provider,
           avatarUrl: row.avatar_url,
           name: row.name,
@@ -890,6 +1049,7 @@ export class AccountStore {
 
   async searchPlayers(rawQuery, currentAccountId, limit = 15) {
     const q = String(rawQuery || '').trim();
+    const qNoHash = q.replace(/^#/, '').trim();
     const safeLimit = Math.max(1, Math.min(25, Number(limit) || 15));
     const overview = await this.getFriendsOverview(currentAccountId);
     const relationMap = new Map();
@@ -899,9 +1059,9 @@ export class AccountStore {
 
     let records = [];
     if (this.mode === 'postgres') {
-      if (q.length === 0) {
+      if (qNoHash.length === 0) {
         const res = await this.pool.query(
-          `SELECT id, provider, avatar_url, name, total_xp
+          `SELECT id, player_code, provider, avatar_url, name, total_xp
            FROM accounts
            WHERE id <> $1
            ORDER BY updated_at DESC
@@ -910,24 +1070,26 @@ export class AccountStore {
         );
         records = res.rows.map((r) => ({
           id: r.id,
+          playerCode: r.player_code,
           provider: r.provider,
           avatarUrl: r.avatar_url,
           name: r.name,
           totalXp: Number(r.total_xp) || 0,
         }));
       } else {
-        const escaped = q.replace(/[%_\\]/g, '\\$&');
+        const escaped = qNoHash.replace(/[%_\\]/g, '\\$&');
         const res = await this.pool.query(
-          `SELECT id, provider, avatar_url, name, total_xp
+          `SELECT id, player_code, provider, avatar_url, name, total_xp
            FROM accounts
            WHERE id <> $1
-             AND (name ILIKE $2 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\')
-           ORDER BY (LOWER(name) = LOWER($3)) DESC, updated_at DESC
+             AND (player_code ILIKE $2 ESCAPE '\\' OR name ILIKE $2 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\')
+           ORDER BY (player_code = $3) DESC, (LOWER(name) = LOWER($3)) DESC, updated_at DESC
            LIMIT $4`,
-          [currentAccountId, `%${escaped}%`, q, safeLimit]
+          [currentAccountId, `%${escaped}%`, qNoHash, safeLimit]
         );
         records = res.rows.map((r) => ({
           id: r.id,
+          playerCode: r.player_code,
           provider: r.provider,
           avatarUrl: r.avatar_url,
           name: r.name,
@@ -935,18 +1097,22 @@ export class AccountStore {
         }));
       }
     } else {
-      const needle = q.toLowerCase();
+      const needle = qNoHash.toLowerCase();
       records = Array.from(this.accounts.values())
         .filter((acc) => {
           if (acc.id === currentAccountId) return false;
           if (!needle) return true;
           return (
+            String(acc.playerCode || '').toLowerCase().includes(needle) ||
             String(acc.name || '').toLowerCase().includes(needle) ||
             String(acc.id || '').toLowerCase().includes(needle)
           );
         })
         .sort((a, b) => {
           if (needle) {
+            const aCodeExact = String(a.playerCode || '') === qNoHash ? 1 : 0;
+            const bCodeExact = String(b.playerCode || '') === qNoHash ? 1 : 0;
+            if (aCodeExact !== bCodeExact) return bCodeExact - aCodeExact;
             const aExact = String(a.name || '').toLowerCase() === needle ? 1 : 0;
             const bExact = String(b.name || '').toLowerCase() === needle ? 1 : 0;
             if (aExact !== bExact) return bExact - aExact;
@@ -1087,5 +1253,104 @@ export class AccountStore {
     const existed = this.friendships.delete(pairKey(accountId, otherId));
     if (existed) this.saveJson();
     return { removed: existed };
+  }
+
+  async saveDirectMessage(senderId, recipientId, rawBody) {
+    if (!senderId || !recipientId || senderId === recipientId) {
+      throw Object.assign(new Error("Qabul qiluvchi noto'g'ri"), { statusCode: 400 });
+    }
+    const body = sanitizeChatBody(rawBody);
+    if (!body) {
+      throw Object.assign(new Error("Bo'sh xabar yuborib bo'lmaydi"), { statusCode: 400 });
+    }
+    const friendsOk = await this.areFriends(senderId, recipientId);
+    if (!friendsOk) {
+      throw Object.assign(new Error("Faqat do'stlaringizga xabar yozishingiz mumkin"), { statusCode: 403 });
+    }
+
+    const sender = await this.getById(senderId);
+    const now = new Date().toISOString();
+    const msg = {
+      id: `dm_${crypto.randomUUID().replace(/-/g, '')}`,
+      senderId,
+      senderName: sender?.name || "O'yinchi",
+      senderPlayerCode: sender?.playerCode || '',
+      recipientId,
+      body,
+      createdAt: now,
+    };
+
+    if (this.mode === 'postgres') {
+      await this.pool.query(
+        `INSERT INTO direct_messages (id, sender_id, recipient_id, body, created_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [msg.id, msg.senderId, msg.recipientId, msg.body, msg.createdAt]
+      );
+    } else {
+      this.directMessages.push({
+        id: msg.id,
+        senderId: msg.senderId,
+        recipientId: msg.recipientId,
+        body: msg.body,
+        createdAt: msg.createdAt,
+      });
+      if (this.directMessages.length > 5000) {
+        this.directMessages = this.directMessages.slice(-5000);
+      }
+      this.saveJson();
+    }
+
+    return msg;
+  }
+
+  async getDirectMessages(accountId, friendId, limit = 50) {
+    if (!accountId || !friendId || accountId === friendId) return [];
+    const friendsOk = await this.areFriends(accountId, friendId);
+    if (!friendsOk) {
+      throw Object.assign(new Error("Faqat do'stlaringiz bilan chat tarixini ko'rishingiz mumkin"), {
+        statusCode: 403,
+      });
+    }
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query(
+        `SELECT dm.id, dm.sender_id, dm.recipient_id, dm.body, dm.created_at,
+                a.name AS sender_name, a.player_code AS sender_player_code
+         FROM direct_messages dm
+         JOIN accounts a ON a.id = dm.sender_id
+         WHERE LEAST(dm.sender_id, dm.recipient_id) = LEAST($1, $2)
+           AND GREATEST(dm.sender_id, dm.recipient_id) = GREATEST($1, $2)
+         ORDER BY dm.created_at DESC
+         LIMIT $3`,
+        [accountId, friendId, safeLimit]
+      );
+      return res.rows.reverse().map((r) => ({
+        id: r.id,
+        senderId: r.sender_id,
+        senderName: r.sender_name || "O'yinchi",
+        senderPlayerCode: r.sender_player_code || '',
+        recipientId: r.recipient_id,
+        body: r.body,
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      }));
+    }
+
+    const pair = pairKey(accountId, friendId);
+    return this.directMessages
+      .filter((m) => pairKey(m.senderId, m.recipientId) === pair)
+      .slice(-safeLimit)
+      .map((m) => {
+        const sender = this.accounts.get(m.senderId);
+        return {
+          id: m.id,
+          senderId: m.senderId,
+          senderName: sender?.name || "O'yinchi",
+          senderPlayerCode: sender?.playerCode || '',
+          recipientId: m.recipientId,
+          body: m.body,
+          createdAt: m.createdAt,
+        };
+      });
   }
 }

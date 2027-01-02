@@ -1,9 +1,16 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { AccountStore, serializeAccount, toPublicProfile } from './accountStore.mjs';
+import {
+  AccountStore,
+  sanitizeChatBody,
+  sanitizeDisplayName,
+  serializeAccount,
+  toPublicProfile,
+} from './accountStore.mjs';
 import { verifyGoogleIdToken } from './googleAuth.mjs';
 import { KeepAliveManager } from './keepAlive.mjs';
 import {
@@ -66,9 +73,20 @@ const MAX_PLAYERS = 6;
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const VALID_MAPS = ['arena', 'docks', 'crossroads', 'big_arena', 'sky_citadel', 'neon_bazaar'];
 const VALID_BOT_DIFFS = ['easy', 'medium', 'hard'];
+const VALID_ACTIVITIES = ['lobby', 'bot', 'training', 'online_match'];
 const BOT_CALLSIGNS = ['ALPHA', 'VIPER', 'NOVA', 'REX', 'ECHO', 'TITAN'];
+const INVITE_PAIR_COOLDOWN_MS = 25_000;
+const INVITE_BURST_MAX = 5;
+const INVITE_BURST_WINDOW_MS = 60_000;
+const FRIEND_REQ_PAIR_COOLDOWN_MS = 30_000;
+const FRIEND_REQ_BURST_MAX = 10;
+const FRIEND_REQ_BURST_WINDOW_MS = 300_000;
+const CHAT_MIN_INTERVAL_MS = 1_200;
+const CHAT_BURST_MAX = 6;
+const CHAT_BURST_WINDOW_MS = 10_000;
 const cleanMapId = (id) => (VALID_MAPS.includes(id) ? id : 'arena');
 const cleanBotDiff = (d) => (VALID_BOT_DIFFS.includes(d) ? d : 'medium');
+const cleanActivity = (a) => (VALID_ACTIVITIES.includes(a) ? a : 'lobby');
 const botLevelForDiff = (d) => (d === 'hard' ? 12 : d === 'medium' ? 6 : 2);
 const cleanPassword = (raw) =>
   String(raw || '')
@@ -78,6 +96,69 @@ const cleanPassword = (raw) =>
 
 /** @type {Map<string, Set<import('ws').WebSocket>>} */
 const onlineSocketsByAccount = new Map();
+
+// Anti-spam rate limit trackers
+const invitePairCooldowns = new Map();
+const inviteBurstLog = new Map();
+const friendReqPairCooldowns = new Map();
+const friendReqBurstLog = new Map();
+const chatRateLog = new Map();
+
+function checkSlidingLimit(pairMap, burstMap, senderId, targetId, pairMs, burstMax, burstWindowMs) {
+  const now = Date.now();
+  const pairKey = `${senderId}:${targetId}`;
+  const lastPairAt = pairMap.get(pairKey) || 0;
+  if (now - lastPairAt < pairMs) {
+    return {
+      ok: false,
+      retryAfterSec: Math.max(1, Math.ceil((pairMs - (now - lastPairAt)) / 1000)),
+    };
+  }
+  const recent = (burstMap.get(senderId) || []).filter((ts) => now - ts < burstWindowMs);
+  burstMap.set(senderId, recent);
+  if (recent.length >= burstMax) {
+    const oldest = recent[0];
+    return {
+      ok: false,
+      retryAfterSec: Math.max(1, Math.ceil((burstWindowMs - (now - oldest)) / 1000)),
+    };
+  }
+  return { ok: true, retryAfterSec: 0 };
+}
+
+function recordSlidingEvent(pairMap, burstMap, senderId, targetId, burstWindowMs) {
+  const now = Date.now();
+  pairMap.set(`${senderId}:${targetId}`, now);
+  const recent = (burstMap.get(senderId) || []).filter((ts) => now - ts < burstWindowMs);
+  recent.push(now);
+  burstMap.set(senderId, recent);
+}
+
+function checkChatRateLimit(key) {
+  const now = Date.now();
+  let state = chatRateLog.get(key);
+  if (!state) {
+    state = { lastAt: 0, timestamps: [] };
+    chatRateLog.set(key, state);
+  }
+  if (now - state.lastAt < CHAT_MIN_INTERVAL_MS) {
+    return {
+      ok: false,
+      retryAfterSec: Math.max(1, Math.ceil((CHAT_MIN_INTERVAL_MS - (now - state.lastAt)) / 1000)),
+    };
+  }
+  state.timestamps = state.timestamps.filter((ts) => now - ts < CHAT_BURST_WINDOW_MS);
+  if (state.timestamps.length >= CHAT_BURST_MAX) {
+    const oldest = state.timestamps[0];
+    return {
+      ok: false,
+      retryAfterSec: Math.max(1, Math.ceil((CHAT_BURST_WINDOW_MS - (now - oldest)) / 1000)),
+    };
+  }
+  state.lastAt = now;
+  state.timestamps.push(now);
+  return { ok: true, retryAfterSec: 0 };
+}
 
 function registerAccountSocket(ws, accountId) {
   if (ws.accountId && ws.accountId !== accountId) {
@@ -118,24 +199,44 @@ function sendToAccount(accountId, payload) {
 function getAccountPresence(accountId) {
   const set = onlineSocketsByAccount.get(accountId);
   if (!set || set.size === 0) {
-    return { online: false, inRoom: false, roomCode: null, roomPhase: null };
+    return {
+      online: false,
+      inRoom: false,
+      roomCode: null,
+      roomPhase: null,
+      activity: 'lobby',
+      inGame: false,
+    };
   }
   let online = false;
   let roomCode = null;
   let roomPhase = null;
+  let activity = 'lobby';
   for (const client of set) {
     if (client.readyState !== 1) continue;
     online = true;
+    if (client.activity && client.activity !== 'lobby') {
+      activity = client.activity;
+    }
     if (client.roomCode) {
       const r = rooms.get(client.roomCode);
       if (r) {
         roomCode = r.code;
         roomPhase = r.phase;
+        if (r.phase !== 'waiting' && r.phase !== 'match_end') {
+          activity = 'online_match';
+        }
         break;
       }
     }
   }
-  return { online, inRoom: Boolean(roomCode), roomCode, roomPhase };
+  const inGame = Boolean(
+    (roomCode && roomPhase !== 'waiting' && roomPhase !== 'match_end') ||
+      activity === 'bot' ||
+      activity === 'training' ||
+      activity === 'online_match'
+  );
+  return { online, inRoom: Boolean(roomCode), roomCode, roomPhase, activity, inGame };
 }
 
 function enrichWithPresence(list) {
@@ -366,8 +467,32 @@ async function handleApiRequest(req, res, rawUrl) {
       }
       const body = await readJsonBody(req);
       const targetId = typeof body?.targetId === 'string' ? body.targetId.trim() : '';
+      const rl = checkSlidingLimit(
+        friendReqPairCooldowns,
+        friendReqBurstLog,
+        record.id,
+        targetId,
+        FRIEND_REQ_PAIR_COOLDOWN_MS,
+        FRIEND_REQ_BURST_MAX,
+        FRIEND_REQ_BURST_WINDOW_MS
+      );
+      if (!rl.ok) {
+        sendJson(res, 429, {
+          error: `So'rovlarni juda tez yuboryapsiz! ${rl.retryAfterSec} soniyadan keyin qayta urinib ko'ring.`,
+          code: 'RATE_LIMITED',
+          retryAfterSec: rl.retryAfterSec,
+        });
+        return;
+      }
       const result = await accountStore.sendFriendRequest(record.id, targetId);
       if (!result.alreadyFriends && !result.alreadyPending) {
+        recordSlidingEvent(
+          friendReqPairCooldowns,
+          friendReqBurstLog,
+          record.id,
+          targetId,
+          FRIEND_REQ_BURST_WINDOW_MS
+        );
         sendToAccount(targetId, {
           type: 'friend_update',
           reason: result.status === 'accepted' ? 'accepted' : 'request_received',
@@ -382,6 +507,20 @@ async function handleApiRequest(req, res, rawUrl) {
         }
       }
       sendJson(res, 200, result);
+      return;
+    }
+
+    if (method === 'GET' && rawUrl === '/api/chat/dm') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Avval akkauntga kiring' });
+        return;
+      }
+      const parsedUrl = new URL(req.url || rawUrl, 'http://localhost');
+      const friendId = (parsedUrl.searchParams.get('friendId') || '').trim();
+      const messages = await accountStore.getDirectMessages(record.id, friendId, 50);
+      sendJson(res, 200, { messages });
       return;
     }
 
@@ -615,6 +754,7 @@ function serializePlayers(room) {
     level: p.level || 1,
     provider: p.provider || 'ghost',
     accountId: p.accountId || null,
+    playerCode: p.playerCode || '',
     isBot: Boolean(p.isBot),
     alive: p.alive,
     hp: p.hp,
@@ -688,6 +828,7 @@ function createRoomRecord(mapId, password = '') {
     teamScores: [0, 0],
     players: new Array(MAX_PLAYERS).fill(null),
     invitedAccountIds: new Set(),
+    chatHistory: [],
     round: 1,
     phase: 'waiting',
     countdownTimer: null,
@@ -969,9 +1110,7 @@ function joinRoom(ws, room, name) {
   if (team === 0 && c0 >= MAX_PER_TEAM) team = 1;
   if (team === 1 && c1 >= MAX_PER_TEAM) team = 0;
 
-  const cleanName = String(name || ws.accountName || `O'YINCHI ${slot + 1}`)
-    .trim()
-    .slice(0, 16) || `O'YINCHI ${slot + 1}`;
+  const cleanName = sanitizeDisplayName(name || ws.accountName, `P${slot + 1}`);
 
   const joinAlive = room.phase === 'waiting' || room.phase === 'match_end';
   ws.roomCode = room.code;
@@ -983,6 +1122,7 @@ function joinRoom(ws, room, name) {
     team,
     name: cleanName,
     accountId: ws.accountId || null,
+    playerCode: ws.accountPlayerCode || '',
     level: ws.accountLevel || 1,
     provider: ws.accountProvider || 'ghost',
     hp: joinAlive ? MAX_HP : 0,
@@ -1008,6 +1148,7 @@ function joinRoom(ws, room, name) {
     round: room.round,
     phase: room.phase,
     players: serializePlayers(room),
+    chatHistory: (room.chatHistory || []).slice(-40),
   });
 
   broadcastRoomUpdate(room);
@@ -1020,8 +1161,10 @@ wss.on('connection', (ws) => {
   ws.slot = -1;
   ws.accountId = null;
   ws.accountName = null;
+  ws.accountPlayerCode = '';
   ws.accountLevel = 1;
   ws.accountProvider = 'ghost';
+  ws.activity = 'lobby';
   ws.authPromise = Promise.resolve();
   // Send live room list immediately on connect
   send(ws, { type: 'room_list', rooms: serializeRoomList() });
@@ -1035,6 +1178,7 @@ wss.on('connection', (ws) => {
           unregisterAccountSocket(ws);
           ws.accountId = null;
           ws.accountName = null;
+          ws.accountPlayerCode = '';
           ws.accountLevel = 1;
           ws.accountProvider = 'ghost';
           return null;
@@ -1043,6 +1187,7 @@ wss.on('connection', (ws) => {
         registerAccountSocket(ws, acc.id);
         ws.accountId = acc.id;
         ws.accountName = acc.name;
+        ws.accountPlayerCode = acc.playerCode || '';
         ws.accountLevel = acc.level;
         ws.accountProvider = acc.provider;
         if (ws.roomCode) {
@@ -1051,6 +1196,7 @@ wss.on('connection', (ws) => {
           if (pl) {
             pl.accountId = acc.id;
             pl.name = acc.name;
+            pl.playerCode = acc.playerCode || '';
             pl.level = acc.level;
             pl.provider = acc.provider;
             broadcastRoomUpdate(room);
@@ -1081,6 +1227,11 @@ wss.on('connection', (ws) => {
         if (acc) send(ws, { type: 'auth_ok', account: acc });
         else send(ws, { type: 'auth_error' });
       });
+      return;
+    }
+
+    if (msg.type === 'presence_status') {
+      ws.activity = cleanActivity(msg.activity);
       return;
     }
 
@@ -1175,6 +1326,26 @@ wss.on('connection', (ws) => {
           send(ws, { type: 'error', message: "Do'st topilmadi!" });
           return;
         }
+        const rl = checkSlidingLimit(
+          invitePairCooldowns,
+          inviteBurstLog,
+          ws.accountId,
+          targetAccountId,
+          INVITE_PAIR_COOLDOWN_MS,
+          INVITE_BURST_MAX,
+          INVITE_BURST_WINDOW_MS
+        );
+        if (!rl.ok) {
+          send(ws, {
+            type: 'error',
+            code: 'RATE_LIMITED',
+            scope: 'invite',
+            targetAccountId,
+            retryAfterSec: rl.retryAfterSec,
+            message: `So'rovni juda tez yuboryapsiz! ${rl.retryAfterSec} soniyadan keyin qayta urinib ko'ring.`,
+          });
+          return;
+        }
         const friendsOk = await accountStore.areFriends(ws.accountId, targetAccountId);
         if (!friendsOk) {
           send(ws, { type: 'error', message: "Avval bu o'yinchi bilan do'stlashing!" });
@@ -1197,40 +1368,90 @@ wss.on('connection', (ws) => {
         }
 
         room.invitedAccountIds.add(targetAccountId);
+        const requestId = `inv_${crypto.randomBytes(6).toString('hex')}`;
         const delivered = sendToAccount(targetAccountId, {
           type: 'lobby_invite',
+          requestId,
           roomCode: room.code,
           mapId: room.mapId || 'arena',
           hostName: ws.accountName || 'DOST',
           hostAccountId: ws.accountId,
+          hostPlayerCode: ws.accountPlayerCode || '',
           hostLevel: ws.accountLevel || 1,
           locked: Boolean(room.password),
           playerCount: activePlayers(room).length,
           maxPlayers: MAX_PLAYERS,
+          promptText: "Men bilan o'ynaysizmi?",
+          targetInGame: presence.inGame,
         });
         if (!delivered) {
           send(ws, { type: 'error', message: "Do'stingizga chaqiruv yetib bormadi." });
           return;
         }
+        recordSlidingEvent(
+          invitePairCooldowns,
+          inviteBurstLog,
+          ws.accountId,
+          targetAccountId,
+          INVITE_BURST_WINDOW_MS
+        );
         send(ws, {
           type: 'invite_sent',
           targetAccountId,
           roomCode: room.code,
+          targetInGame: presence.inGame,
+          cooldownSec: Math.ceil(INVITE_PAIR_COOLDOWN_MS / 1000),
         });
       });
       return;
     }
 
-    if (msg.type === 'decline_invite') {
+    if (msg.type === 'play_request_reply' || msg.type === 'decline_invite') {
       const hostAccountId = typeof msg.hostAccountId === 'string' ? msg.hostAccountId.trim() : '';
       const roomCode = typeof msg.roomCode === 'string' ? msg.roomCode.trim().toUpperCase() : '';
+      const reply = msg.type === 'play_request_reply' && msg.reply === 'wait' ? 'wait' : 'decline';
+      const replyText = reply === 'wait' ? 'Ha, kutib turing' : "Yo'q, hozir emas";
       if (hostAccountId) {
         sendToAccount(hostAccountId, {
-          type: 'invite_declined',
+          type: 'invite_reply',
+          fromAccountId: ws.accountId || '',
           fromName: ws.accountName || "Do'stingiz",
           roomCode,
+          reply,
+          replyText,
         });
       }
+      return;
+    }
+
+    if (msg.type === 'dm_chat') {
+      const targetAccountId = typeof msg.targetAccountId === 'string' ? msg.targetAccountId.trim() : '';
+      const ready = typeof msg.token === 'string' && msg.token ? authenticateSocket(msg.token) : ws.authPromise;
+      void Promise.resolve(ready).then(async () => {
+        if (ws.readyState !== 1) return;
+        if (!ws.accountId) {
+          send(ws, { type: 'error', message: 'Chat uchun akkauntga kiring!' });
+          return;
+        }
+        const rl = checkChatRateLimit(ws.accountId);
+        if (!rl.ok) {
+          send(ws, {
+            type: 'error',
+            code: 'CHAT_RATE_LIMITED',
+            retryAfterSec: rl.retryAfterSec,
+            message: `Xabarlarni juda tez yuboryapsiz! ${rl.retryAfterSec} soniya kuting.`,
+          });
+          return;
+        }
+        try {
+          const saved = await accountStore.saveDirectMessage(ws.accountId, targetAccountId, msg.body);
+          const payload = { type: 'dm_message', message: saved };
+          sendToAccount(ws.accountId, payload);
+          sendToAccount(targetAccountId, payload);
+        } catch (err) {
+          send(ws, { type: 'error', message: err?.message || "Xabar yuborib bo'lmadi" });
+        }
+      });
       return;
     }
 
@@ -1244,6 +1465,36 @@ wss.on('connection', (ws) => {
     const room = rooms.get(code);
     if (!room) return;
     const slot = ws.slot;
+
+    if (msg.type === 'room_chat') {
+      const sender = room.players[slot];
+      if (!sender) return;
+      const rl = checkChatRateLimit(ws.accountId || `slot:${code}:${slot}`);
+      if (!rl.ok) {
+        send(ws, {
+          type: 'error',
+          code: 'CHAT_RATE_LIMITED',
+          retryAfterSec: rl.retryAfterSec,
+          message: `Xabarlarni juda tez yuboryapsiz! ${rl.retryAfterSec} soniya kuting.`,
+        });
+        return;
+      }
+      const body = sanitizeChatBody(msg.body);
+      if (!body) return;
+      const chatMsg = {
+        id: `rc_${crypto.randomBytes(6).toString('hex')}`,
+        slot,
+        senderName: sender.name,
+        team: sender.team,
+        body,
+        createdAt: new Date().toISOString(),
+      };
+      if (!Array.isArray(room.chatHistory)) room.chatHistory = [];
+      room.chatHistory.push(chatMsg);
+      if (room.chatHistory.length > 40) room.chatHistory.shift();
+      broadcast(room, { type: 'room_chat_msg', message: chatMsg });
+      return;
+    }
 
     // Host ONLY can change map, and ONLY before match starts or after match ends!
     if (msg.type === 'set_map') {
