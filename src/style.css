@@ -4709,6 +4709,11 @@ dialog.acc-dialog.profile-dialog {
   max-width: min(520px, calc(100vw - 24px));
 }
 
+dialog.acc-dialog.friends-dialog {
+  width: min(560px, calc(100vw - 24px));
+  max-width: min(560px, calc(100vw - 24px));
+}
+
 dialog.acc-dialog[open] {
   display: flex;
   flex-direction: column;
@@ -4920,7 +4925,7 @@ dialog.acc-dialog::backdrop {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: transform 0.12s ease, filter 0.12s ease, background 0.12s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
 }
 
 .acc-btn:disabled {
@@ -4930,13 +4935,27 @@ dialog.acc-dialog::backdrop {
 
 .acc-btn.primary {
   background: linear-gradient(135deg, #22d3ee, #0284c7);
+  border-color: rgba(125, 211, 252, 0.35);
   color: #04101f;
-  box-shadow: 0 8px 22px rgba(0, 229, 255, 0.28);
+  box-shadow: 0 6px 18px rgba(0, 229, 255, 0.24);
 }
 
 .acc-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  transform: translateY(-1px);
+  background: linear-gradient(135deg, #67e8f9, #0ea5e9);
+  border-color: rgba(186, 230, 253, 0.85);
+  box-shadow: 0 6px 20px rgba(0, 229, 255, 0.38);
+}
+
+.acc-btn.primary:active:not(:disabled) {
+  background: linear-gradient(135deg, #06b6d4, #0369a1);
+}
+
+.acc-btn.primary:disabled {
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.25);
+  color: rgba(203, 213, 225, 0.55);
+  box-shadow: none;
+  opacity: 1;
 }
 
 .acc-btn.secondary {
@@ -4946,7 +4965,9 @@ dialog.acc-dialog::backdrop {
 }
 
 .acc-btn.secondary:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #ffffff;
 }
 
 .acc-btn.danger {
@@ -5802,6 +5823,61 @@ dialog.acc-dialog::backdrop {
   position: relative;
 }
 
+.friends-dialog .f-actions .acc-btn.compact,
+.friends-dialog .f-dm-head .acc-btn.compact {
+  min-height: 34px;
+  padding: 6px 11px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  border-radius: 8px;
+}
+
+.friends-dialog .f-chat-btn {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #bae6fd;
+}
+
+.friends-dialog .f-chat-btn:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.75);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.26);
+}
+
+.friends-dialog .f-chat-btn:active:not(:disabled) {
+  background: rgba(56, 189, 248, 0.32);
+}
+
+.friends-dialog .f-invite-btn {
+  box-shadow: 0 3px 10px rgba(0, 229, 255, 0.22);
+}
+
+.friends-dialog .f-invite-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #67e8f9, #0ea5e9);
+  border-color: rgba(186, 230, 253, 0.88);
+  color: #020617;
+  box-shadow: 0 4px 14px rgba(0, 229, 255, 0.4);
+}
+
+.friends-dialog .f-remove-btn {
+  padding: 6px 9px !important;
+  color: rgba(203, 213, 225, 0.8);
+}
+
+.friends-dialog .f-remove-btn:hover:not(:disabled) {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: rgba(244, 63, 94, 0.65);
+  color: #fecdd3;
+}
+
+@media (pointer: coarse) {
+  .friends-dialog .f-actions .acc-btn.compact,
+  .friends-dialog .f-dm-head .acc-btn.compact {
+    min-height: 40px;
+  }
+}
+
 .f-unread-dot {
   display: inline-flex;
   align-items: center;
@@ -5981,7 +6057,7 @@ dialog.acc-dialog::backdrop {
 
 /* Friends Modal Content */
 .friends-dialog .acc-dialog-card {
-  max-width: 520px;
+  max-width: 560px;
 }
 
 .friends-tabs {
@@ -6063,7 +6139,8 @@ dialog.acc-dialog::backdrop {
   gap: 6px;
   max-height: 270px;
   overflow-y: auto;
-  padding-right: 2px;
+  overflow-x: hidden;
+  padding: 2px 4px 2px 2px;
 }
 
 .f-row {
@@ -6075,6 +6152,22 @@ dialog.acc-dialog::backdrop {
   border-radius: 10px;
   background: rgba(15, 23, 42, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.09);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.f-row:hover {
+  background: rgba(15, 23, 42, 0.88);
+  border-color: rgba(255, 255, 255, 0.17);
+}
+
+@media (max-width: 480px) {
+  .f-row {
+    flex-wrap: wrap;
+  }
+  .f-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 
 .f-row-left {

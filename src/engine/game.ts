@@ -2481,7 +2481,11 @@ export class RivalsGame {
     const cooldownLeft = this.getInviteCooldownRemaining(f.id);
     const inviteBtn = document.createElement('button');
     inviteBtn.type = 'button';
-    inviteBtn.className = 'acc-btn primary compact';
+    inviteBtn.className = 'acc-btn primary compact f-invite-btn';
+    inviteBtn.dataset.inviteFriendId = f.id;
+    inviteBtn.dataset.inviteOnline = f.online ? '1' : '0';
+    inviteBtn.dataset.inviteIngame = f.inGame ? '1' : '0';
+    inviteBtn.dataset.inviteSameroom = sameRoom ? '1' : '0';
     if (sameRoom) {
       inviteBtn.textContent = 'XONADA';
       inviteBtn.disabled = true;
@@ -2497,7 +2501,7 @@ export class RivalsGame {
 
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
-    removeBtn.className = 'acc-btn secondary compact';
+    removeBtn.className = 'acc-btn secondary compact f-remove-btn';
     removeBtn.textContent = '✕';
     removeBtn.title = "Do'stlardan o'chirish";
     removeBtn.addEventListener('click', () => void this.handleFriendRemove(f.id, f.name, false));
@@ -2505,6 +2509,29 @@ export class RivalsGame {
     actions.append(chatBtn, inviteBtn, removeBtn);
     row.append(left, actions);
     return row;
+  }
+
+  private updateFriendInviteCooldownButtons(): void {
+    const btns = this.refs.friendsList.querySelectorAll<HTMLButtonElement>('button[data-invite-friend-id]');
+    btns.forEach((btn) => {
+      const friendId = btn.dataset.inviteFriendId || '';
+      const sameRoom = btn.dataset.inviteSameroom === '1';
+      const online = btn.dataset.inviteOnline === '1';
+      const inGame = btn.dataset.inviteIngame === '1';
+      if (sameRoom) {
+        btn.textContent = 'XONADA';
+        btn.disabled = true;
+        return;
+      }
+      const cd = this.getInviteCooldownRemaining(friendId);
+      if (cd > 0) {
+        btn.textContent = `${cd}s`;
+        btn.disabled = true;
+      } else {
+        btn.textContent = inGame ? "SO'RASH" : 'CHAQIRISH';
+        btn.disabled = !online;
+      }
+    });
   }
 
   private updateActiveDmHeader(): void {
@@ -3900,7 +3927,7 @@ export class RivalsGame {
       this.refs.mpStatus.textContent = okMsg;
       if (this.refs.friendsDialog.open) {
         this.setFriendsStatus(okMsg, 'success');
-        this.renderFriendsUI();
+        this.updateFriendInviteCooldownButtons();
         this.updateActiveDmHeader();
       }
       return;
@@ -3975,7 +4002,7 @@ export class RivalsGame {
       if (msg.code === 'RATE_LIMITED' && msg.scope === 'invite' && msg.targetAccountId && msg.retryAfterSec) {
         this.inviteCooldownUntil.set(msg.targetAccountId, Date.now() + msg.retryAfterSec * 1000);
         if (this.refs.friendsDialog.open) {
-          this.renderFriendsUI();
+          this.updateFriendInviteCooldownButtons();
           this.updateActiveDmHeader();
         }
       }
@@ -5681,13 +5708,13 @@ export class RivalsGame {
         this.hideReplyToast();
       }
     }
-    // Live 1s countdown refresh for anti-spam invite buttons while Friends modal is open
+    // Live 1s countdown refresh in-place (never rebuilds DOM while hovering/clicking buttons!)
     if (this.refs.friendsDialog.open && this.inviteCooldownUntil.size > 0) {
       this.inviteCooldownUiTick += dt;
       if (this.inviteCooldownUiTick >= 1.0) {
         this.inviteCooldownUiTick = 0;
         if (this.activeDmFriend) this.updateActiveDmHeader();
-        else if (this.activeFriendsTab === 'list') this.renderFriendsUI();
+        else if (this.activeFriendsTab === 'list') this.updateFriendInviteCooldownButtons();
       }
     }
 
