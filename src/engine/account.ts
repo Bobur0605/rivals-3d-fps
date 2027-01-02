@@ -43,6 +43,7 @@ export interface AuthConfig {
   googleEnabled: boolean;
   googleClientId: string;
   storage: 'postgres' | 'json';
+  persistent?: boolean;
 }
 
 interface GoogleCredentialResponse {
@@ -85,6 +86,28 @@ declare global {
 
 const TOKEN_KEY = 'rivals3d_auth_token';
 const ACCOUNT_CACHE_KEY = 'rivals3d_account_cache';
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  retries = 1,
+  delayMs = 1500
+): Promise<Response> {
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, init);
+      if (res.status < 500 || attempt === retries) {
+        return res;
+      }
+    } catch (err) {
+      lastErr = err;
+      if (attempt === retries) throw err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  throw lastErr;
+}
 
 function xpRequiredForLevel(level: number): number {
   const lvl = Math.max(1, Math.floor(level));
@@ -228,10 +251,15 @@ export class AccountManager {
 
     if (this.token) {
       try {
-        const res = await fetch('/api/account/me', {
-          headers: { Authorization: `Bearer ${this.token}` },
-          cache: 'no-store',
-        });
+        const res = await fetchWithRetry(
+          '/api/account/me',
+          {
+            headers: { Authorization: `Bearer ${this.token}` },
+            cache: 'no-store',
+          },
+          1,
+          1800
+        );
         if (res.ok) {
           this.serverReachable = true;
           const data = (await res.json()) as { account: PlayerAccount };
@@ -271,7 +299,7 @@ export class AccountManager {
 
   public async fetchConfig(): Promise<AuthConfig> {
     try {
-      const res = await fetch('/api/auth/config', { cache: 'no-store' });
+      const res = await fetchWithRetry('/api/auth/config', { cache: 'no-store' }, 1, 1500);
       if (res.ok) {
         const data = (await res.json()) as Partial<AuthConfig>;
         this.serverReachable = true;
@@ -279,6 +307,7 @@ export class AccountManager {
           googleEnabled: Boolean(data.googleEnabled && data.googleClientId),
           googleClientId: String(data.googleClientId || ''),
           storage: data.storage === 'postgres' ? 'postgres' : 'json',
+          persistent: Boolean(data.persistent),
         };
       } else if (res.status >= 500) {
         this.serverReachable = false;
@@ -417,14 +446,19 @@ export class AccountManager {
 
     if (this.token) {
       try {
-        const res = await fetch('/api/rewards/bot-match', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.token}`,
+        const res = await fetchWithRetry(
+          '/api/rewards/bot-match',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${this.token}`,
+            },
+            body: JSON.stringify(params),
           },
-          body: JSON.stringify(params),
-        });
+          1,
+          1500
+        );
         if (res.ok) {
           const data = (await res.json()) as { account: PlayerAccount; reward: MatchReward };
           this.applyServerAccount(data.account);

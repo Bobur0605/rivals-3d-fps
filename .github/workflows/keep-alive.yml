@@ -1,0 +1,40 @@
+name: Keep Render Server Awake
+
+on:
+  schedule:
+    # Ping every 10 minutes so Render free tier never hits its 15-minute idle spin-down
+    # and cloud Postgres (Supabase/Neon) stays active.
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: keep-alive-ping
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping /health endpoint
+        env:
+          APP_URL: ${{ vars.APP_URL || 'https://coddycamp-rivals.onrender.com' }}
+        run: |
+          set -euo pipefail
+          BASE_URL="${APP_URL%/}"
+          HEALTH_URL="${BASE_URL}/health?source=github-cron"
+          echo "Pinging ${HEALTH_URL} ..."
+          HTTP_CODE=$(curl -sS -o /tmp/health.json -w "%{http_code}" \
+            --connect-timeout 15 \
+            --max-time 60 \
+            --retry 2 \
+            --retry-delay 5 \
+            --retry-all-errors \
+            "${HEALTH_URL}")
+          echo "HTTP ${HTTP_CODE}"
+          cat /tmp/health.json || true
+          echo ""
+          if [ "${HTTP_CODE}" -ne 200 ]; then
+            echo "::error::Health check failed with HTTP ${HTTP_CODE}"
+            exit 1
+          fi

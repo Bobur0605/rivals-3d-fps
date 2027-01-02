@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { AccountStore, serializeAccount } from './accountStore.mjs';
 import { verifyGoogleIdToken } from './googleAuth.mjs';
+import { KeepAliveManager } from './keepAlive.mjs';
 import { calculateBotMatchReward, calculateOnlineMatchReward } from './progression.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -51,6 +52,9 @@ function cleanSiteVerification(raw) {
 
 const GOOGLE_SITE_VERIFICATION = cleanSiteVerification(process.env.GOOGLE_SITE_VERIFICATION);
 const accountStore = new AccountStore();
+const keepAlive = new KeepAliveManager({
+  onDbHeartbeat: () => accountStore.ping(true),
+});
 const ONLINE_TARGET_ROUNDS = 10;
 const MAX_HP = 100;
 const MAX_PER_TEAM = 3;
@@ -127,6 +131,7 @@ async function handleApiRequest(req, res, rawUrl) {
         googleEnabled: Boolean(GOOGLE_CLIENT_ID),
         googleClientId: GOOGLE_CLIENT_ID,
         storage: accountStore.mode,
+        persistent: accountStore.isPersistent(),
       });
       return;
     }
@@ -227,11 +232,45 @@ async function handleApiRequest(req, res, rawUrl) {
 }
 
 const httpServer = http.createServer((req, res) => {
+  const method = (req.method || 'GET').toUpperCase();
   const rawUrl = (req.url || '/').split('?')[0];
 
-  // Health check endpoint for hosting providers (Render / Railway)
+  // Health & keep-alive endpoint (supports both GET and HEAD for Render, GitHub Actions, UptimeRobot, cron-job.org)
   if (rawUrl === '/health') {
-    sendJson(res, 200, { ok: true, rooms: rooms.size, storage: accountStore.mode });
+    const forceDbPing = /db=1|source=github-cron/i.test(req.url || '');
+    void accountStore
+      .ping(forceDbPing)
+      .then((dbHealth) => {
+        const statusCode = dbHealth.ok ? 200 : 503;
+        if (method === 'HEAD') {
+          res.writeHead(statusCode, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end();
+          return;
+        }
+        sendJson(res, statusCode, {
+          ok: dbHealth.ok,
+          status: dbHealth.ok ? 'awake' : 'degraded',
+          uptimeSec: Math.round(process.uptime()),
+          rooms: rooms.size,
+          wsClients: wss.clients.size,
+          storage: accountStore.mode,
+          persistent: accountStore.isPersistent(),
+          dbOk: dbHealth.ok,
+          dbLatencyMs: dbHealth.latencyMs,
+          keepAlive: keepAlive.getStatus(),
+        });
+      })
+      .catch(() => {
+        if (method === 'HEAD') {
+          res.writeHead(503);
+          res.end();
+          return;
+        }
+        sendJson(res, 503, { ok: false, status: 'degraded', storage: accountStore.mode });
+      });
     return;
   }
 
@@ -1052,12 +1091,49 @@ const heartbeat = setInterval(() => {
 
 wss.on('close', () => clearInterval(heartbeat));
 
+let shuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[RIVALS] ${signal} qabul qilindi — ma'lumotlar saqlanib server to'xtatilmoqda...`);
+  keepAlive.stop();
+  clearInterval(heartbeat);
+
+  const forceExit = setTimeout(() => {
+    console.warn('[RIVALS] Shutdown timeout, majburiy chiqish');
+    process.exit(0);
+  }, 8000);
+  if (typeof forceExit.unref === 'function') forceExit.unref();
+
+  for (const ws of wss.clients) {
+    try {
+      ws.close(1001, 'Server restarting');
+    } catch {
+      // Ignore
+    }
+  }
+  await new Promise((resolve) => wss.close(() => resolve()));
+  await new Promise((resolve) => httpServer.close(() => resolve()));
+  await accountStore.close();
+  clearTimeout(forceExit);
+  console.log('[RIVALS] Server xavfsiz to‘xtatildi.');
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => {
+  void gracefulShutdown('SIGTERM');
+});
+process.on('SIGINT', () => {
+  void gracefulShutdown('SIGINT');
+});
+
 async function startServer() {
   await accountStore.init();
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `[RIVALS] Server running on http://0.0.0.0:${PORT} (WS at /ws, Google Auth: ${GOOGLE_CLIENT_ID ? 'ON' : 'NOT CONFIGURED'})`
+      `[RIVALS] Server running on http://0.0.0.0:${PORT} (WS at /ws, Google Auth: ${GOOGLE_CLIENT_ID ? 'ON' : 'NOT CONFIGURED'}, Storage: ${accountStore.mode}, Persistent: ${accountStore.isPersistent()})`
     );
+    keepAlive.start();
   });
 }
 

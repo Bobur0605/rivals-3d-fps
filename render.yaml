@@ -14,5 +14,11 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false
+      - key: REQUIRE_POSTGRES
+        sync: false
+      - key: KEEP_ALIVE_ENABLED
+        value: "true"
+      - key: KEEP_ALIVE_URL
+        sync: false
       - key: SESSION_SECRET
         generateValue: true

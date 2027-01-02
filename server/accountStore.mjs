@@ -6,9 +6,22 @@ import { computeLevelState } from './progression.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, 'data');
-const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts.json');
-const SECRET_FILE = path.join(DATA_DIR, '.session_secret');
+const DB_PING_CACHE_MS = 60_000;
+
+function resolveDataPaths() {
+  const custom = String(process.env.DATA_DIR || '').trim();
+  const dataDir = custom ? path.resolve(custom) : path.resolve(__dirname, 'data');
+  return {
+    isCustom: Boolean(custom),
+    dataDir,
+    accountsFile: path.join(dataDir, 'accounts.json'),
+    secretFile: path.join(dataDir, '.session_secret'),
+  };
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export function sanitizeDisplayName(raw, fallbackPrefix = 'Ghost') {
   const cleaned = String(raw || '')
@@ -45,13 +58,14 @@ function resolveSessionSecret() {
       .update(`rivals-3d-session:${process.env.DATABASE_URL}`)
       .digest('hex');
   }
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (fs.existsSync(SECRET_FILE)) {
-    const existing = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+  const { dataDir, secretFile } = resolveDataPaths();
+  fs.mkdirSync(dataDir, { recursive: true });
+  if (fs.existsSync(secretFile)) {
+    const existing = fs.readFileSync(secretFile, 'utf8').trim();
     if (existing.length >= 32) return existing;
   }
   const generated = crypto.randomBytes(32).toString('hex');
-  fs.writeFileSync(SECRET_FILE, generated, { mode: 0o600 });
+  fs.writeFileSync(secretFile, generated, { mode: 0o600 });
   return generated;
 }
 
@@ -87,58 +101,132 @@ export class AccountStore {
     this.accounts = new Map();
     this.googleIndex = new Map();
     this.lastBotRewardAt = new Map();
+    this.paths = resolveDataPaths();
     this.sessionSecret = resolveSessionSecret();
+    this.lastPingAt = 0;
+    this.lastPingResult = null;
+  }
+
+  isPersistent() {
+    return this.mode === 'postgres' || this.paths.isCustom;
   }
 
   async init() {
-    if (process.env.DATABASE_URL) {
-      try {
-        const pgModule = await import('pg');
-        const Pool = pgModule.Pool || pgModule.default?.Pool;
-        if (!Pool) throw new Error('pg Pool export topilmadi');
-        const useSsl =
-          process.env.PGSSLMODE === 'disable'
-            ? false
-            : !/localhost|127\.0\.0\.1/i.test(process.env.DATABASE_URL)
-              ? { rejectUnauthorized: false }
-              : false;
-        this.pool = new Pool({
-          connectionString: process.env.DATABASE_URL,
-          ssl: useSsl,
-          max: 10,
-        });
-        await this.pool.query(`
-          CREATE TABLE IF NOT EXISTS accounts (
-            id TEXT PRIMARY KEY,
-            provider TEXT NOT NULL DEFAULT 'ghost',
-            google_sub TEXT UNIQUE,
-            email TEXT,
-            avatar_url TEXT,
-            name TEXT NOT NULL,
-            total_xp INTEGER NOT NULL DEFAULT 0,
-            coins INTEGER NOT NULL DEFAULT 0,
-            matches_played INTEGER NOT NULL DEFAULT 0,
-            wins INTEGER NOT NULL DEFAULT 0,
-            kills INTEGER NOT NULL DEFAULT 0,
-            headshots INTEGER NOT NULL DEFAULT 0,
-            token_version INTEGER NOT NULL DEFAULT 1,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    const dbUrl = String(process.env.DATABASE_URL || '').trim();
+    const requirePostgres = /^(1|true|yes)$/i.test(String(process.env.REQUIRE_POSTGRES || '').trim());
+
+    if (dbUrl) {
+      const maxAttempts = 4;
+      let lastErr = null;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        let candidatePool = null;
+        try {
+          const pgModule = await import('pg');
+          const Pool = pgModule.Pool || pgModule.default?.Pool;
+          if (!Pool) throw new Error('pg Pool export topilmadi');
+          const useSsl =
+            process.env.PGSSLMODE === 'disable'
+              ? false
+              : !/localhost|127\.0\.0\.1/i.test(dbUrl)
+                ? { rejectUnauthorized: false }
+                : false;
+          const maxConnections = Math.max(2, Math.min(20, Number(process.env.PG_POOL_MAX) || 8));
+          candidatePool = new Pool({
+            connectionString: dbUrl,
+            ssl: useSsl,
+            max: maxConnections,
+            idleTimeoutMillis: 30_000,
+            connectionTimeoutMillis: 10_000,
+            keepAlive: true,
+            keepAliveInitialDelayMillis: 10_000,
+          });
+          candidatePool.on('error', (err) => {
+            console.error('[RIVALS] PostgreSQL pool idle client xatosi (auto-recover):', err.message);
+          });
+
+          await candidatePool.query(`
+            CREATE TABLE IF NOT EXISTS accounts (
+              id TEXT PRIMARY KEY,
+              provider TEXT NOT NULL DEFAULT 'ghost',
+              google_sub TEXT UNIQUE,
+              email TEXT,
+              avatar_url TEXT,
+              name TEXT NOT NULL,
+              total_xp INTEGER NOT NULL DEFAULT 0,
+              coins INTEGER NOT NULL DEFAULT 0,
+              matches_played INTEGER NOT NULL DEFAULT 0,
+              wins INTEGER NOT NULL DEFAULT 0,
+              kills INTEGER NOT NULL DEFAULT 0,
+              headshots INTEGER NOT NULL DEFAULT 0,
+              token_version INTEGER NOT NULL DEFAULT 1,
+              created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+          `);
+          await candidatePool.query(
+            'CREATE INDEX IF NOT EXISTS idx_accounts_updated_at ON accounts (updated_at DESC);'
           );
-        `);
-        this.mode = 'postgres';
-        console.log('[RIVALS] Account storage: PostgreSQL');
-        return;
-      } catch (err) {
-        console.warn('[RIVALS] PostgreSQL ulanmadi, JSON saqlashga o‘tilmoqda:', err.message);
-        this.pool = null;
+          await candidatePool.query(`
+            DO $$
+            BEGIN
+              IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'accounts_non_negative_stats'
+                  AND conrelid = 'accounts'::regclass
+              ) THEN
+                ALTER TABLE accounts
+                  ADD CONSTRAINT accounts_non_negative_stats
+                  CHECK (total_xp >= 0 AND coins >= 0 AND matches_played >= 0 AND wins >= 0 AND kills >= 0 AND headshots >= 0);
+              END IF;
+            END $$;
+          `);
+          // Enable RLS so if hosted on Supabase (public schema), anon/Data API cannot read/write accounts directly.
+          await candidatePool.query('ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;');
+
+          this.pool = candidatePool;
+          this.mode = 'postgres';
+          this.lastPingAt = Date.now();
+          this.lastPingResult = { ok: true, mode: 'postgres', persistent: true, latencyMs: 0 };
+          console.log(
+            `[RIVALS] Account storage: PostgreSQL (persistent, pool max=${maxConnections}, attempt ${attempt}/${maxAttempts})`
+          );
+          return;
+        } catch (err) {
+          lastErr = err;
+          if (candidatePool) {
+            await candidatePool.end().catch(() => {});
+          }
+          if (attempt < maxAttempts) {
+            const delayMs = 1000 * Math.pow(2, attempt - 1);
+            console.warn(
+              `[RIVALS] PostgreSQL ulanish urinishi ${attempt}/${maxAttempts} muvaffaqiyatsiz (${err.message}), ${delayMs}ms dan keyin qayta uriniladi...`
+            );
+            await sleep(delayMs);
+          }
+        }
       }
+
+      if (requirePostgres) {
+        throw new Error(`PostgreSQL majburiy (REQUIRE_POSTGRES=true), lekin ulanib bo'lmadi: ${lastErr?.message}`);
+      }
+      console.warn(
+        '[RIVALS] PostgreSQL ulanmadi, vaqtincha JSON saqlashga o‘tilmoqda:',
+        lastErr?.message || 'noma’lum xato'
+      );
+      this.pool = null;
+    } else if (requirePostgres) {
+      throw new Error('REQUIRE_POSTGRES=true belgilangan, lekin DATABASE_URL kiritilmagan');
     }
 
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    if (fs.existsSync(ACCOUNTS_FILE)) {
+    this.paths = resolveDataPaths();
+    this.sessionSecret = resolveSessionSecret();
+    const { dataDir, accountsFile, isCustom } = this.paths;
+
+    fs.mkdirSync(dataDir, { recursive: true });
+    if (fs.existsSync(accountsFile)) {
       try {
-        const raw = fs.readFileSync(ACCOUNTS_FILE, 'utf8');
+        const raw = fs.readFileSync(accountsFile, 'utf8');
         const parsed = JSON.parse(raw);
         const list = Array.isArray(parsed.accounts) ? parsed.accounts : [];
         for (const acc of list) {
@@ -152,16 +240,82 @@ export class AccountStore {
       }
     }
     this.mode = 'json';
-    console.log(`[RIVALS] Account storage: JSON (${ACCOUNTS_FILE})`);
+    console.log(`[RIVALS] Account storage: JSON (${accountsFile})`);
+    if (process.env.RENDER && !isCustom) {
+      console.warn(
+        '[RIVALS] DIQQAT: Render free serverda DATABASE_URL sozlanmagan! Qayta deploy yoki restart bo‘lganda local accounts.json o‘chib ketishi mumkin. Doimiy saqlash uchun Supabase/Neon DATABASE_URL qo‘shing.'
+      );
+    }
+  }
+
+  async ping(force = false) {
+    const now = Date.now();
+    if (!force && this.lastPingResult && now - this.lastPingAt < DB_PING_CACHE_MS) {
+      return this.lastPingResult;
+    }
+
+    if (this.mode === 'postgres' && this.pool) {
+      const started = Date.now();
+      try {
+        await this.pool.query('SELECT 1');
+        const result = {
+          ok: true,
+          mode: 'postgres',
+          persistent: true,
+          latencyMs: Date.now() - started,
+        };
+        this.lastPingAt = Date.now();
+        this.lastPingResult = result;
+        return result;
+      } catch (err) {
+        const result = {
+          ok: false,
+          mode: 'postgres',
+          persistent: true,
+          latencyMs: Date.now() - started,
+          error: err?.message || 'DB ping failed',
+        };
+        this.lastPingAt = Date.now();
+        this.lastPingResult = result;
+        return result;
+      }
+    }
+
+    const result = {
+      ok: true,
+      mode: 'json',
+      persistent: this.paths.isCustom,
+      latencyMs: 0,
+    };
+    this.lastPingAt = now;
+    this.lastPingResult = result;
+    return result;
+  }
+
+  async close() {
+    if (this.mode === 'postgres' && this.pool) {
+      const poolToClose = this.pool;
+      this.pool = null;
+      await poolToClose.end().catch((err) => {
+        console.warn('[RIVALS] PostgreSQL pool yopishda xato:', err.message);
+      });
+      return;
+    }
+    try {
+      this.saveJson();
+    } catch (err) {
+      console.warn('[RIVALS] JSON saqlashda xato (shutdown):', err.message);
+    }
   }
 
   saveJson() {
     if (this.mode !== 'json') return;
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmpFile = `${ACCOUNTS_FILE}.tmp`;
+    const { dataDir, accountsFile } = this.paths;
+    fs.mkdirSync(dataDir, { recursive: true });
+    const tmpFile = `${accountsFile}.tmp`;
     const payload = JSON.stringify({ accounts: Array.from(this.accounts.values()) }, null, 2);
     fs.writeFileSync(tmpFile, payload, 'utf8');
-    fs.renameSync(tmpFile, ACCOUNTS_FILE);
+    fs.renameSync(tmpFile, accountsFile);
   }
 
   rowToRecord(row) {
