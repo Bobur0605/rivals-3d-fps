@@ -364,6 +364,20 @@ async function handleApiRequest(req, res, rawUrl) {
       }
       const body = await readJsonBody(req);
       const account = await accountStore.updateName(record.id, body?.name);
+      const sockets = onlineSocketsByAccount.get(record.id);
+      if (sockets) {
+        for (const client of sockets) {
+          client.accountName = account.name;
+          if (client.roomCode && client.slot !== null) {
+            const r = rooms.get(client.roomCode);
+            const rp = r?.players[client.slot];
+            if (r && rp && !rp.isBot) {
+              rp.name = account.name;
+              broadcastRoomUpdate(r);
+            }
+          }
+        }
+      }
       sendJson(res, 200, { account });
       return;
     }
@@ -1520,9 +1534,10 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // Host can add/remove bots on BOTH teams (0..MAX_PER_TEAM) in lobby OR mid-match!
+    // Any human player inside the room can add/remove 1 bot per team (0..MAX_PER_TEAM) in lobby OR mid-match!
     if (msg.type === 'add_bot') {
-      if (slot !== room.hostSlot) return;
+      const sender = room.players[slot];
+      if (!sender || sender.isBot) return;
       const team = msg.team === 1 ? 1 : 0;
       const res = addBotToTeam(room, team);
       if (!res.ok) {
@@ -1535,7 +1550,8 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'remove_bot') {
-      if (slot !== room.hostSlot) return;
+      const sender = room.players[slot];
+      if (!sender || sender.isBot) return;
       const team = msg.team === 1 ? 1 : 0;
       const res = removeBotFromTeam(room, team);
       if (!res.ok) {
@@ -1548,7 +1564,8 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'set_bot_difficulty') {
-      if (slot !== room.hostSlot) return;
+      const sender = room.players[slot];
+      if (!sender || sender.isBot) return;
       const diff = cleanBotDiff(msg.difficulty);
       room.botDifficulty = diff;
       const lvl = botLevelForDiff(diff);

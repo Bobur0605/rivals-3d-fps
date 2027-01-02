@@ -2513,9 +2513,9 @@ body.pubg-lobby .panel:not(.drawer-open) .mp-room-pill {
   top: max(134px, calc(env(safe-area-inset-top) + 120px));
   left: max(18px, env(safe-area-inset-left));
   width: 286px;
-  max-height: calc(100vh - 220px);
+  max-height: calc(100vh - 190px);
   overflow-y: auto;
-  padding: 12px;
+  padding: 10px 11px;
   border-left: 3px solid var(--accent-amber);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.52);
   pointer-events: auto;
@@ -3266,12 +3266,29 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
 }
 
 .mp-slot-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
   font-size: 12px;
   font-weight: 900;
   color: #f8fafc;
-  white-space: nowrap;
+}
+
+.mp-slot-label {
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mp-slot-name .mp-lvl-pill,
+.mp-slot-name .mp-slot-bot-tag {
+  flex-shrink: 0;
+  margin-left: 0;
+  white-space: nowrap;
 }
 
 .mp-slot-card.me .mp-slot-name {
@@ -3995,7 +4012,7 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
 }
 
 .tab-sb-card {
-  width: min(760px, 94vw);
+  width: min(840px, 95vw);
   background: linear-gradient(165deg, rgba(10, 18, 34, 0.94), rgba(6, 11, 22, 0.97));
   border: 1px solid rgba(0, 229, 255, 0.32);
   border-top: 3px solid var(--accent-cyan);
@@ -4074,11 +4091,12 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
 
 .tab-sb-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
 }
 
 .tab-sb-col {
+  min-width: 0;
   background: rgba(2, 6, 23, 0.52);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 10px;
@@ -4096,7 +4114,7 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
 .tab-sb-cols-head,
 .tab-sb-row {
   display: grid;
-  grid-template-columns: 1fr 44px 48px 58px;
+  grid-template-columns: minmax(0, 1fr) 44px 48px 58px;
   align-items: center;
   gap: 6px;
 }
@@ -4147,7 +4165,20 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
   gap: 6px;
   min-width: 0;
   overflow: hidden;
+}
+
+.tsb-label {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tsb-name .mp-lvl-pill,
+.tsb-name .mp-slot-bot-tag {
+  flex-shrink: 0;
+  margin-left: 0;
   white-space: nowrap;
 }
 
@@ -5410,14 +5441,14 @@ dialog.acc-dialog::backdrop {
 }
 
 .mp-bot-panel {
-  margin-top: 8px;
-  padding: 8px 10px;
+  margin-top: 0;
+  padding: 7px 8px;
   border-radius: 8px;
-  background: rgba(7, 13, 28, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(7, 13, 28, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .mp-bot-head {
@@ -5466,10 +5497,10 @@ dialog.acc-dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 5px 8px;
+  gap: 6px;
+  padding: 4px 6px;
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.65);
+  background: rgba(15, 23, 42, 0.7);
   border-left: 3px solid transparent;
 }
 
@@ -5485,6 +5516,7 @@ dialog.acc-dialog::backdrop {
   font-size: 10px;
   font-weight: 900;
   letter-spacing: 0.06em;
+  white-space: nowrap;
 }
 
 .mp-bot-row.blue .mp-bot-team-lbl {
@@ -5498,27 +5530,44 @@ dialog.acc-dialog::backdrop {
 .mp-bot-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .mp-bot-count {
-  min-width: 44px;
+  min-width: 38px;
   text-align: center;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   color: #e2e8f0;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .mp-step-btn {
   border: 1px solid rgba(255, 255, 255, 0.2);
   background: rgba(30, 41, 59, 0.9);
   color: #f8fafc;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 900;
-  padding: 3px 8px;
+  letter-spacing: 0.03em;
+  padding: 4px 7px;
   border-radius: 5px;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.mp-step-btn.remove {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.5);
+  color: #fda4af;
+}
+
+.mp-step-btn.remove:hover:not(:disabled) {
+  background: rgba(244, 63, 94, 0.3);
+  border-color: rgba(244, 63, 94, 0.85);
+  color: #ffffff;
 }
 
 .mp-step-btn.add {
@@ -5527,8 +5576,14 @@ dialog.acc-dialog::backdrop {
   color: #67e8f9;
 }
 
+.mp-step-btn.add:hover:not(:disabled) {
+  background: rgba(0, 229, 255, 0.3);
+  border-color: rgba(0, 229, 255, 0.88);
+  color: #ffffff;
+}
+
 .mp-step-btn:disabled {
-  opacity: 0.35;
+  opacity: 0.32;
   cursor: not-allowed;
 }
 
@@ -5851,13 +5906,18 @@ dialog.acc-dialog::backdrop {
 
 .friends-dialog .f-invite-btn {
   box-shadow: 0 3px 10px rgba(0, 229, 255, 0.22);
+  transition: filter 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
 }
 
 .friends-dialog .f-invite-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #67e8f9, #0ea5e9);
-  border-color: rgba(186, 230, 253, 0.88);
+  filter: brightness(1.14);
+  border-color: rgba(186, 230, 253, 0.92);
   color: #020617;
-  box-shadow: 0 4px 14px rgba(0, 229, 255, 0.4);
+  box-shadow: 0 4px 14px rgba(0, 229, 255, 0.44);
+}
+
+.friends-dialog .f-invite-btn:active:not(:disabled) {
+  filter: brightness(0.96);
 }
 
 .friends-dialog .f-remove-btn {
@@ -6140,7 +6200,7 @@ dialog.acc-dialog::backdrop {
   max-height: 270px;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 2px 4px 2px 2px;
+  padding: 4px 6px 6px 2px;
 }
 
 .f-row {

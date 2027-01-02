@@ -224,8 +224,9 @@ export class NetClient {
   public onStatusChange?: (connected: boolean, info?: string) => void;
 
   public setAuthToken(token: string | null): void {
+    const prev = this.authToken;
     this.authToken = token;
-    if (this.connected && token) {
+    if (this.connected && token && token !== prev) {
       this.send({ type: 'auth', token });
     }
   }

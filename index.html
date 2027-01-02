@@ -639,12 +639,11 @@
                 </div>
               </div>
               <div class="mp-player-count" id="mp-player-count">O'YINCHILAR: 1/6 (3v3 • 10 GACHA)</div>
-              <div class="mp-players-list" id="mp-players-list"></div>
 
-              <!-- Host Bot Management Bar (works in Lobby AND mid-match via Pause!) -->
+              <!-- Room Bot Management Bar (visible immediately in Room Lobby AND mid-match via Pause!) -->
               <div class="mp-bot-panel hidden" id="mp-bot-panel">
                 <div class="mp-bot-head">
-                  <span class="mp-bot-title">BOTLAR (HOST)</span>
+                  <span class="mp-bot-title">BOTLAR</span>
                   <div class="mp-bot-diff-toggle" id="mp-bot-diff-toggle">
                     <button class="mp-bdiff-btn" data-bdiff="easy" type="button">OSON</button>
                     <button class="mp-bdiff-btn active" data-bdiff="medium" type="button">O'RTA</button>
@@ -655,21 +654,23 @@
                   <div class="mp-bot-row blue">
                     <span class="mp-bot-team-lbl">KO'K</span>
                     <div class="mp-bot-stepper">
-                      <button id="mp-blue-bot-minus" class="mp-step-btn" type="button" aria-label="Ko'k bot olib tashlash">−</button>
+                      <button id="mp-blue-bot-minus" class="mp-step-btn remove" type="button" aria-label="Ko'k jamoadan 1 ta bot chiqarish">−1 BOT</button>
                       <span class="mp-bot-count" id="mp-blue-bot-count">0 BOT</span>
-                      <button id="mp-blue-bot-plus" class="mp-step-btn add" type="button" aria-label="Ko'k bot qo'shish">+ BOT</button>
+                      <button id="mp-blue-bot-plus" class="mp-step-btn add" type="button" aria-label="Ko'k jamoaga 1 ta bot qo'shish">+1 BOT</button>
                     </div>
                   </div>
                   <div class="mp-bot-row red">
                     <span class="mp-bot-team-lbl">QIZIL</span>
                     <div class="mp-bot-stepper">
-                      <button id="mp-red-bot-minus" class="mp-step-btn" type="button" aria-label="Qizil bot olib tashlash">−</button>
+                      <button id="mp-red-bot-minus" class="mp-step-btn remove" type="button" aria-label="Qizil jamoadan 1 ta bot chiqarish">−1 BOT</button>
                       <span class="mp-bot-count" id="mp-red-bot-count">0 BOT</span>
-                      <button id="mp-red-bot-plus" class="mp-step-btn add" type="button" aria-label="Qizil bot qo'shish">+ BOT</button>
+                      <button id="mp-red-bot-plus" class="mp-step-btn add" type="button" aria-label="Qizil jamoaga 1 ta bot qo'shish">+1 BOT</button>
                     </div>
                   </div>
                 </div>
               </div>
+
+              <div class="mp-players-list" id="mp-players-list"></div>
 
               <!-- Online Room Chat -->
               <div class="mp-room-chat" id="mp-room-chat">

@@ -432,6 +432,8 @@ export class RivalsGame {
   private roomChatHistory: RoomChatMsg[] = [];
   private hudChatOpen = false;
   private lastSentActivity: PlayerActivity = 'lobby';
+  private lastFriendsAccountId: string | null = null;
+  private lastFriendsListSig = '';
   private presenceReconnectTimer = 0;
   private disposed = false;
   private readonly weapons: WeaponManager;
@@ -863,6 +865,10 @@ export class RivalsGame {
   private syncLobbyVisualMode(): void {
     const isMenu = this.phase === 'menu';
     document.body.classList.toggle('pubg-lobby', isMenu);
+    this.refs.gameModeTabs.classList.toggle(
+      'hidden',
+      !isMenu && this.gameMode === 'online' && Boolean(this.net.roomCode)
+    );
     const activeTab =
       this.refs.menuNav.querySelector<HTMLButtonElement>('.menu-tab.active')?.dataset.tab ?? 'play';
     const drawerOpen = isMenu && activeTab !== 'play';
@@ -1969,7 +1975,10 @@ export class RivalsGame {
       this.openAuthDialog(false);
     } else if (!acc.localOnly && this.accountManager.token) {
       this.ensurePresenceConnected();
-      void this.refreshFriends(true);
+      if (acc.id !== this.lastFriendsAccountId) {
+        this.lastFriendsAccountId = acc.id;
+        void this.refreshFriends(true);
+      }
     }
   }
 
@@ -1978,11 +1987,13 @@ export class RivalsGame {
     this.renderAccountUI(acc);
     if (acc && !acc.localOnly && this.accountManager.token) {
       this.ensurePresenceConnected();
-      void this.refreshFriends(true);
+      if (acc.id !== this.lastFriendsAccountId) {
+        this.lastFriendsAccountId = acc.id;
+        void this.refreshFriends(true);
+      }
     } else if (!acc) {
-      this.friendsData = { friends: [], incoming: [], outgoing: [] };
-      this.pendingInvites = [];
-      this.hideInviteToast();
+      this.lastFriendsAccountId = null;
+      this.lastFriendsListSig = '';
       this.friendsData = { friends: [], incoming: [], outgoing: [] };
       this.pendingInvites = [];
       this.dmHistory.clear();
@@ -2285,25 +2296,47 @@ export class RivalsGame {
       this.refs.friendsMyName.textContent = this.accountManager.account.name;
     }
 
-    // 1. Friends list (sorted: online first, then by name)
+    // 1. Friends list (sorted: online first, then by name).
+    // Preserve existing DOM nodes when friend state is unchanged so :hover / pointer clicks never flicker!
     const listEl = this.refs.friendsList;
-    listEl.innerHTML = '';
     const sortedFriends = [...this.friendsData.friends].sort((a, b) => {
       const aRank = a.online ? (a.inRoom || a.inGame ? 1 : 2) : 0;
       const bRank = b.online ? (b.inRoom || b.inGame ? 1 : 2) : 0;
       if (aRank !== bRank) return bRank - aRank;
       return a.name.localeCompare(b.name);
     });
+    const listSig = JSON.stringify({
+      rc: this.net.roomCode || '',
+      rows: sortedFriends.map((f) => [
+        f.id,
+        f.name,
+        f.playerCode || '',
+        f.level,
+        f.online ? 1 : 0,
+        f.inRoom ? 1 : 0,
+        f.inGame ? 1 : 0,
+        f.roomCode || '',
+        f.roomPhase || '',
+        f.activity || '',
+        this.dmUnreadByFriend.get(f.id) ?? 0,
+      ]),
+    });
 
-    if (sortedFriends.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'mp-empty';
-      empty.textContent = 'Hali do\'stlaringiz yo\'q. "QIDIRISH" orqali do\'st toping!';
-      listEl.appendChild(empty);
-    } else {
-      for (const f of sortedFriends) {
-        listEl.appendChild(this.buildFriendRow(f));
+    if (listSig !== this.lastFriendsListSig || listEl.children.length === 0) {
+      this.lastFriendsListSig = listSig;
+      listEl.innerHTML = '';
+      if (sortedFriends.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'mp-empty';
+        empty.textContent = 'Hali do\'stlaringiz yo\'q. "QIDIRISH" orqali do\'st toping!';
+        listEl.appendChild(empty);
+      } else {
+        for (const f of sortedFriends) {
+          listEl.appendChild(this.buildFriendRow(f));
+        }
       }
+    } else {
+      this.updateFriendInviteCooldownButtons();
     }
 
     // 2. Pending play requests / lobby invites
@@ -3614,7 +3647,11 @@ export class RivalsGame {
         meta.className = 'mp-slot-meta';
         const nm = document.createElement('div');
         nm.className = 'mp-slot-name';
-        nm.textContent = `${isHost ? '★ ' : ''}${p.name}`;
+        const nmText = document.createElement('span');
+        nmText.className = 'mp-slot-label';
+        nmText.textContent = `${isHost ? '★ ' : ''}${p.name}`;
+        nm.title = `${isHost ? '★ ' : ''}${p.name}`;
+        nm.appendChild(nmText);
         if (p.isBot) {
           const botTag = document.createElement('span');
           botTag.className = 'mp-slot-bot-tag';
@@ -3663,9 +3700,8 @@ export class RivalsGame {
 
   private updateBotControlsUI(): void {
     const inRoom = this.gameMode === 'online' && Boolean(this.net.roomCode);
-    const isHost = inRoom && this.net.hostSlot === this.net.slot;
-    this.refs.mpBotPanel.classList.toggle('hidden', !isHost);
-    if (!isHost) return;
+    this.refs.mpBotPanel.classList.toggle('hidden', !inRoom);
+    if (!inRoom) return;
 
     const t0 = this.roomPlayers.filter((p) => p.team === 0);
     const t1 = this.roomPlayers.filter((p) => p.team === 1);
@@ -4382,6 +4418,7 @@ export class RivalsGame {
       this.refs.mpStatus.textContent = msg.message;
       this.refs.playBtn.classList.add('hidden');
       this.updateMapSelectorVisibility();
+      this.syncLobbyVisualMode();
     }
   }
 
@@ -4396,9 +4433,7 @@ export class RivalsGame {
       this.refs.mpStartBtn.classList.toggle('hidden', !(isHost && readyTeams));
       this.refs.playBtn.classList.add('hidden');
       this.refs.mpStatus.textContent = !readyTeams
-        ? isHost
-          ? `Do'st chaqiring yoki raqib jamoaga "+ BOT" qo'shing (KO'K ${c0}/3 • QIZIL ${c1}/3).`
-          : `Har bir jamoada kamida 1 o'yinchi bo'lsin (KO'K ${c0}/3 • QIZIL ${c1}/3).`
+        ? `Do'st chaqiring yoki "+1 BOT" tugmasi bilan bot qo'shing (KO'K ${c0}/3 • QIZIL ${c1}/3).`
         : isHost
           ? `3v3 tayyor (KO'K ${c0} vs QIZIL ${c1})! "O'YINNI BOSHLASH" tugmasini bosing.`
           : `KO'K ${c0} vs QIZIL ${c1} tayyor! Xona egasi boshlashi kutilmoqda...`;
@@ -4406,7 +4441,7 @@ export class RivalsGame {
       this.refs.mpStartBtn.classList.add('hidden');
       this.onlineMatchActive = true;
       this.refs.playBtn.classList.remove('hidden');
-      this.refs.playBtn.textContent = "O'YINGA KIRISH";
+      this.refs.playBtn.textContent = this.phase !== 'menu' ? 'DAVOM ETISH' : "O'YINGA KIRISH";
     }
   }
 
@@ -5007,8 +5042,9 @@ export class RivalsGame {
         const pillHtml = p.isBot
           ? '<span class="mp-slot-bot-tag">BOT</span>'
           : `<span class="mp-lvl-pill">LVL ${p.level ?? 1}</span>`;
+        const safeLabel = this.escapeHtml(label);
         row.innerHTML =
-          `<span class="tsb-name"><span class="tsb-dot"></span>${this.escapeHtml(label)}${pillHtml}</span>` +
+          `<span class="tsb-name" title="${safeLabel}"><span class="tsb-dot"></span><span class="tsb-label">${safeLabel}</span>${pillHtml}</span>` +
           `<span class="tsb-num tsb-kill">${p.score}</span>` +
           `<span class="tsb-num tsb-death">${p.deaths ?? 0}</span>` +
           `<span class="tsb-st"${hpStyle}>${statusTxt}</span>`;
@@ -5596,8 +5632,8 @@ export class RivalsGame {
       this.refs.overlaySubtitle.textContent =
         this.gameMode === 'training'
           ? "Training to'xtatilgan. Xarita, qurol yoki nishonlarni o'zgartirib davom eting."
-          : this.gameMode === 'online' && this.net.roomCode && this.net.hostSlot === this.net.slot
-            ? "O'yin to'xtatilgan. Pastdan ikki jamoaga bot qo'shish/olib tashlash yoki davom etish mumkin."
+          : this.gameMode === 'online' && this.net.roomCode
+            ? "O'yin to'xtatilgan. Pastdan ikki jamoaga +1 BOT qo'shish / −1 BOT chiqarish yoki davom etish mumkin."
             : "O'yin to'xtatilgan. Sozlamalarni o'zgartiring yoki davom eting.";
       this.refs.statsRow.classList.add('hidden');
       this.refs.matchRewardCard.classList.add('hidden');
@@ -5609,6 +5645,7 @@ export class RivalsGame {
         this.refs.mpRoomPill.classList.remove('hidden');
         this.updateBotControlsUI();
       }
+      this.refs.playBtn.classList.remove('hidden');
       this.refs.playBtn.textContent = 'DAVOM ETISH';
       this.refs.restartBtn.classList.toggle('hidden', this.gameMode === 'online');
       this.refs.restartBtn.textContent =
