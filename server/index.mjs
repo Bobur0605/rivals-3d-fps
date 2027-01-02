@@ -6,7 +6,11 @@ import { WebSocketServer } from 'ws';
 import { AccountStore, serializeAccount } from './accountStore.mjs';
 import { verifyGoogleIdToken } from './googleAuth.mjs';
 import { KeepAliveManager } from './keepAlive.mjs';
-import { calculateBotMatchReward, calculateOnlineMatchReward } from './progression.mjs';
+import {
+  calculateBotMatchReward,
+  calculateBotRoundReward,
+  calculateOnlineMatchReward,
+} from './progression.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -214,6 +218,32 @@ async function handleApiRequest(req, res, rawUrl) {
         botScore,
         headshots: body?.headshots,
         won: body?.won,
+      });
+      const result = await accountStore.applyMatchReward(record.id, calc);
+      if (!result) {
+        sendJson(res, 404, { error: 'Akkaunt topilmadi' });
+        return;
+      }
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (method === 'POST' && rawUrl === '/api/rewards/bot-round') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Avval akkauntga kiring' });
+        return;
+      }
+      if (!accountStore.checkBotRoundRateLimit(record.id)) {
+        sendJson(res, 429, { error: 'Mukofot juda tez so‘raldi, biroz kuting' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const calc = calculateBotRoundReward({
+        difficulty: body?.difficulty,
+        won: body?.won,
+        headshot: body?.headshot,
       });
       const result = await accountStore.applyMatchReward(record.id, calc);
       if (!result) {

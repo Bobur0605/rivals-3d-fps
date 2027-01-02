@@ -40,8 +40,6 @@ const STATE_LABELS: Record<MoveState, string> = {
   air: 'HAVODA',
 };
 
-const TARGET_ROUNDS = 5;
-
 // Keys locked via W3C Keyboard Lock API in desktop fullscreen so Ctrl+W / Ctrl+R / Ctrl+1..6
 // reach gameplay instead of closing or reloading the browser tab (Escape stays unlocked for pause).
 const GAME_LOCKED_KEYS = [
@@ -338,7 +336,6 @@ export class RivalsGame {
   private readonly net: NetClient;
   private readonly accountManager = new AccountManager();
   private lastMatchReward: MatchReward | null = null;
-  private botMatchRewardSent = false;
   private readonly weapons: WeaponManager;
   private readonly radar: MiniRadar;
   private readonly touch: TouchController;
@@ -2041,21 +2038,29 @@ export class RivalsGame {
     this.openAuthDialog(false);
   }
 
-  private async awardBotMatchReward(playerWon: boolean): Promise<void> {
+  private async awardBotRoundReward(
+    playerWon: boolean,
+    headshot: boolean,
+    detail: string,
+    scoreLine: string
+  ): Promise<void> {
     if (!this.accountManager.account) return;
-    const reward = await this.accountManager.recordBotMatch({
+    const reward = await this.accountManager.recordBotRound({
       difficulty: this.bot.difficulty,
-      playerScore: this.playerScore,
-      botScore: this.botScore,
-      headshots: this.totalHeadshots,
       won: playerWon,
+      headshot,
     });
     if (!reward) return;
     this.lastMatchReward = reward;
     if (reward.leveledUp) {
       this.audio.playRoundEnd(true);
     }
-    this.renderMatchRewardCard();
+    if (this.gameMode === 'bot' && this.phase === 'round_end') {
+      const bonus = reward.leveledUp
+        ? `LEVEL UP! LVL ${reward.newLevel} • +${reward.xpGained} XP • +${reward.coinsGained} 💰`
+        : `+${reward.xpGained} XP • +${reward.coinsGained} 💰`;
+      this.refs.bannerSub.textContent = `${detail} • ${scoreLine} • ${bonus}`;
+    }
   }
 
   private renderMatchRewardCard(): void {
@@ -2408,7 +2413,7 @@ export class RivalsGame {
       this.refs.diffGroup.classList.remove('hidden');
       this.refs.trainingCard.classList.add('hidden');
       this.refs.diffLabel.textContent = DIFFICULTIES[this.bot.difficulty].label;
-      this.refs.overlayTag.textContent = '1V1 DUEL • FIRST TO 5';
+      this.refs.overlayTag.textContent = '1V1 DUEL • CHEKSIZ';
       this.bot.group.visible = true;
       this.trainingRange.setVisible(false);
       this.weapons.infiniteAmmo = false;
@@ -3176,7 +3181,6 @@ export class RivalsGame {
     this.refs.damageLayer.innerHTML = '';
     this.refs.killFeed.innerHTML = '';
     this.lastMatchReward = null;
-    this.botMatchRewardSent = false;
     this.refs.matchRewardCard.classList.add('hidden');
     this.refs.statsRow.classList.add('hidden');
     this.refs.botLabel.classList.add('hidden');
@@ -3211,7 +3215,7 @@ export class RivalsGame {
     } else {
       this.refs.diffGroup.classList.remove('hidden');
       this.refs.trainingCard.classList.add('hidden');
-      this.refs.overlayTag.textContent = '1V1 DUEL • FIRST TO 5';
+      this.refs.overlayTag.textContent = '1V1 DUEL • CHEKSIZ';
       this.refs.playBtn.classList.remove('hidden');
       this.refs.playBtn.textContent = "O'YNASH";
     }
@@ -3233,7 +3237,6 @@ export class RivalsGame {
     this.totalHeadshots = 0;
     this.totalDamage = 0;
     this.lastMatchReward = null;
-    this.botMatchRewardSent = false;
     this.refs.matchRewardCard.classList.add('hidden');
     this.hasLastKillShotDir = false;
     this.hasLastKillSourcePos = false;
@@ -3277,7 +3280,6 @@ export class RivalsGame {
     this.totalHeadshots = 0;
     this.totalDamage = 0;
     this.lastMatchReward = null;
-    this.botMatchRewardSent = false;
     this.refs.matchRewardCard.classList.add('hidden');
     this.weapons.resetMatchStats();
     this.refs.killFeed.innerHTML = '';
@@ -3784,27 +3786,18 @@ export class RivalsGame {
     const detail = this.lastKillHeadshot
       ? `${this.lastKillWeapon} • HEADSHOT`
       : this.lastKillWeapon;
+    const scoreLine = `${this.playerScore} - ${this.botScore}`;
 
-    if (this.playerScore >= TARGET_ROUNDS || this.botScore >= TARGET_ROUNDS) {
-      this.phase = 'match_end';
-      this.phaseTimer = playerWon ? 2.2 : 2.9;
-      if (this.gameMode === 'bot' && !this.botMatchRewardSent) {
-        this.botMatchRewardSent = true;
-        void this.awardBotMatchReward(playerWon);
-      }
-      this.showBanner(
-        playerWon ? "G'ALABA!" : "MAG'LUBIYAT",
-        `${this.playerScore} - ${this.botScore} • ${detail}`,
-        playerWon ? 'win' : 'lose'
-      );
-    } else {
-      this.phase = 'round_end';
-      this.phaseTimer = playerWon ? 2.2 : 2.9;
-      this.showBanner(
-        playerWon ? 'RAUND SIZNIKI!' : 'BOT YUTDI',
-        `${detail} • ${this.playerScore} - ${this.botScore}`,
-        playerWon ? 'win' : 'lose'
-      );
+    // VS Bot mode runs endlessly until the player chooses to return to Lobby!
+    this.phase = 'round_end';
+    this.phaseTimer = playerWon ? 2.2 : 2.9;
+    this.showBanner(
+      playerWon ? 'RAUND SIZNIKI!' : 'BOT YUTDI',
+      `${detail} • ${scoreLine}`,
+      playerWon ? 'win' : 'lose'
+    );
+    if (this.gameMode === 'bot') {
+      void this.awardBotRoundReward(playerWon, this.lastKillHeadshot, detail, scoreLine);
     }
   }
 
@@ -3858,7 +3851,7 @@ export class RivalsGame {
     } else {
       this.refs.sbLeftName.textContent = 'SIZ';
       this.refs.sbRightName.textContent = 'BOT';
-      this.refs.sbTarget.textContent = '5 GACHA';
+      this.refs.sbTarget.textContent = 'CHEKSIZ';
       this.refs.playerScore.textContent = String(this.playerScore);
       this.refs.botScore.textContent = String(this.botScore);
     }
@@ -4057,7 +4050,7 @@ export class RivalsGame {
     const isOnline = this.gameMode === 'online' && Boolean(this.net.roomCode);
     const won = isOnline
       ? this.teamScores[this.myTeam] >= this.onlineTargetRounds
-      : this.playerScore >= TARGET_ROUNDS;
+      : this.playerScore >= this.botScore;
     this.refs.overlayTag.textContent = won ? "MATCH G'OLIBI" : 'MATCH TUGADI';
     this.refs.overlayTitle.innerHTML = won ? "G'ALABA<span>!</span>" : "YUTQAZ<span>DINGIZ</span>";
     this.refs.overlaySubtitle.textContent = won

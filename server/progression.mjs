@@ -60,6 +60,26 @@ export function calculateBotMatchReward({ difficulty, playerScore, botScore, hea
   };
 }
 
+export function calculateBotRoundReward({ difficulty, won, headshot }) {
+  const diff = Object.prototype.hasOwnProperty.call(BOT_DIFF_MULT, difficulty) ? difficulty : 'medium';
+  const mult = BOT_DIFF_MULT[diff];
+  const isWon = Boolean(won);
+  const isHs = isWon && Boolean(headshot);
+
+  const baseXp = isWon ? 28 + (isHs ? 10 : 0) : 6;
+  const baseCoins = isWon ? 22 + (isHs ? 8 : 0) : 5;
+
+  return {
+    source: 'bot',
+    difficulty: diff,
+    won: isWon,
+    kills: isWon ? 1 : 0,
+    headshots: isHs ? 1 : 0,
+    xpGained: Math.max(4, Math.round(baseXp * mult)),
+    coinsGained: Math.max(4, Math.round(baseCoins * mult)),
+  };
+}
+
 export function calculateOnlineMatchReward({ kills, headshots, teamRoundsWon, won }) {
   const safeKills = Math.max(0, Math.min(80, Math.floor(Number(kills) || 0)));
   const safeHs = Math.max(0, Math.min(safeKills + 15, Math.floor(Number(headshots) || 0)));

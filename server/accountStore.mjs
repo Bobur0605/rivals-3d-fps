@@ -671,6 +671,17 @@ export class AccountStore {
     return true;
   }
 
+  checkBotRoundRateLimit(accountId) {
+    const now = Date.now();
+    const key = `round:${accountId}`;
+    const last = this.lastBotRewardAt.get(key) || 0;
+    if (now - last < 2500) {
+      return false;
+    }
+    this.lastBotRewardAt.set(key, now);
+    return true;
+  }
+
   async applyMatchReward(id, rewardInput) {
     const record = await this.getById(id);
     if (!record) return null;

@@ -513,6 +513,81 @@ export class AccountManager {
     };
   }
 
+  public async recordBotRound(params: {
+    difficulty: Difficulty;
+    won: boolean;
+    headshot: boolean;
+  }): Promise<MatchReward | null> {
+    if (!this.account) return null;
+
+    if (this.token) {
+      try {
+        const res = await fetchWithRetry(
+          '/api/rewards/bot-round',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${this.token}`,
+            },
+            body: JSON.stringify(params),
+          },
+          1,
+          1200
+        );
+        if (res.ok) {
+          const data = (await res.json()) as { account: PlayerAccount; reward: MatchReward };
+          this.applyServerAccount(data.account);
+          return data.reward;
+        }
+        if (res.status < 500) {
+          return null;
+        }
+      } catch {
+        // Network error -> fall through to local offline progression below
+      }
+    }
+
+    const mult = params.difficulty === 'easy' ? 0.8 : params.difficulty === 'hard' ? 1.35 : 1.0;
+    const isWon = Boolean(params.won);
+    const isHs = isWon && Boolean(params.headshot);
+    const xpGained = Math.max(4, Math.round((isWon ? 28 + (isHs ? 10 : 0) : 6) * mult));
+    const coinsGained = Math.max(4, Math.round((isWon ? 22 + (isHs ? 8 : 0) : 5) * mult));
+    const oldLevel = this.account.level;
+    const nextTotalXp = this.account.totalXp + xpGained;
+    const lvl = computeLocalLevel(nextTotalXp);
+
+    const updated: PlayerAccount = {
+      ...this.account,
+      totalXp: nextTotalXp,
+      level: lvl.level,
+      xpInLevel: lvl.xpInLevel,
+      xpForNextLevel: lvl.xpForNextLevel,
+      progressPct: lvl.progressPct,
+      coins: this.account.coins + coinsGained,
+      stats: {
+        matchesPlayed: this.account.stats.matchesPlayed + 1,
+        wins: this.account.stats.wins + (isWon ? 1 : 0),
+        kills: this.account.stats.kills + (isWon ? 1 : 0),
+        headshots: this.account.stats.headshots + (isHs ? 1 : 0),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    this.applyServerAccount(updated);
+
+    return {
+      source: 'bot',
+      xpGained,
+      coinsGained,
+      kills: isWon ? 1 : 0,
+      headshots: isHs ? 1 : 0,
+      won: isWon,
+      oldLevel,
+      newLevel: updated.level,
+      leveledUp: updated.level > oldLevel,
+    };
+  }
+
   public async renderGoogleButton(
     container: HTMLElement,
     options: {
