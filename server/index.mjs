@@ -814,11 +814,28 @@ function broadcastRoomList() {
   }
 }
 
+function canManageRoom(room, slot) {
+  const p = room.players[slot];
+  if (!p || p.isBot) return false;
+  if (slot === room.hostSlot) return true;
+  if (p.accountId && room.inviterAccountIds && room.inviterAccountIds.has(p.accountId)) {
+    return true;
+  }
+  return false;
+}
+
+function serializeManagerSlots(room) {
+  return activePlayers(room)
+    .filter((p) => !p.isBot && canManageRoom(room, p.slot))
+    .map((p) => p.slot);
+}
+
 function broadcastRoomUpdate(room) {
   broadcast(room, {
     type: 'room_update',
     code: room.code,
     hostSlot: room.hostSlot,
+    managerSlots: serializeManagerSlots(room),
     mapId: room.mapId || 'arena',
     botDifficulty: room.botDifficulty || 'medium',
     locked: Boolean(room.password),
@@ -842,6 +859,7 @@ function createRoomRecord(mapId, password = '') {
     teamScores: [0, 0],
     players: new Array(MAX_PLAYERS).fill(null),
     invitedAccountIds: new Set(),
+    inviterAccountIds: new Set(),
     chatHistory: [],
     round: 1,
     phase: 'waiting',
@@ -1152,6 +1170,7 @@ function joinRoom(ws, room, name) {
     code: room.code,
     slot,
     hostSlot: room.hostSlot,
+    managerSlots: serializeManagerSlots(room),
     name: cleanName,
     mapId: room.mapId || 'arena',
     botDifficulty: room.botDifficulty || 'medium',
@@ -1381,7 +1400,14 @@ wss.on('connection', (ws) => {
           return;
         }
 
+        const alreadyManager = ws.slot !== null && canManageRoom(room, ws.slot);
+        if (ws.accountId) {
+          room.inviterAccountIds.add(ws.accountId);
+        }
         room.invitedAccountIds.add(targetAccountId);
+        if (!alreadyManager) {
+          broadcastRoomUpdate(room);
+        }
         const requestId = `inv_${crypto.randomBytes(6).toString('hex')}`;
         const delivered = sendToAccount(targetAccountId, {
           type: 'lobby_invite',
@@ -1510,9 +1536,9 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // Host ONLY can change map, and ONLY before match starts or after match ends!
+    // Room creator (host) or a player who invited a friend can configure room settings!
     if (msg.type === 'set_map') {
-      if (slot !== room.hostSlot || (room.phase !== 'waiting' && room.phase !== 'match_end')) {
+      if (!canManageRoom(room, slot) || (room.phase !== 'waiting' && room.phase !== 'match_end')) {
         return;
       }
       room.mapId = cleanMapId(msg.mapId);
@@ -1534,10 +1560,12 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // Any human player inside the room can add/remove 1 bot per team (0..MAX_PER_TEAM) in lobby OR mid-match!
+    // Room creator (host) or friend inviter can add/remove 1 bot per team (0..MAX_PER_TEAM) in lobby OR mid-match!
     if (msg.type === 'add_bot') {
-      const sender = room.players[slot];
-      if (!sender || sender.isBot) return;
+      if (!canManageRoom(room, slot)) {
+        send(ws, { type: 'error', message: "Faqat xona yaratuvchisi yoki do'stini taklif qilgan o'yinchi bot qo'sha oladi." });
+        return;
+      }
       const team = msg.team === 1 ? 1 : 0;
       const res = addBotToTeam(room, team);
       if (!res.ok) {
@@ -1550,8 +1578,10 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'remove_bot') {
-      const sender = room.players[slot];
-      if (!sender || sender.isBot) return;
+      if (!canManageRoom(room, slot)) {
+        send(ws, { type: 'error', message: "Faqat xona yaratuvchisi yoki do'stini taklif qilgan o'yinchi bot chiqara oladi." });
+        return;
+      }
       const team = msg.team === 1 ? 1 : 0;
       const res = removeBotFromTeam(room, team);
       if (!res.ok) {
@@ -1564,8 +1594,10 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'set_bot_difficulty') {
-      const sender = room.players[slot];
-      if (!sender || sender.isBot) return;
+      if (!canManageRoom(room, slot)) {
+        send(ws, { type: 'error', message: "Faqat xona yaratuvchisi yoki do'stini taklif qilgan o'yinchi bot darajasini o'zgartira oladi." });
+        return;
+      }
       const diff = cleanBotDiff(msg.difficulty);
       room.botDifficulty = diff;
       const lvl = botLevelForDiff(diff);
@@ -1668,7 +1700,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'start_match' && room.phase === 'waiting') {
-      if (slot !== room.hostSlot) return;
+      if (!canManageRoom(room, slot)) return;
       if (teamCount(room, 0) < 1 || teamCount(room, 1) < 1) {
         send(ws, { type: 'error', message: "Har bir jamoada kamida 1 ta o'yinchi bo'lishi kerak!" });
         return;

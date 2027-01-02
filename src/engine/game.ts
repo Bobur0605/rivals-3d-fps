@@ -3375,10 +3375,18 @@ export class RivalsGame {
     }
   }
 
+  private canManageCurrentRoom(): boolean {
+    if (this.gameMode !== 'online' || !this.net.roomCode) return false;
+    if (this.net.slot === this.net.hostSlot) return true;
+    return this.net.managerSlots.includes(this.net.slot);
+  }
+
   private canChangeMapNow(): boolean {
     if (this.gameMode !== 'online' || !this.net.roomCode) return true;
-    const isHost = this.net.slot === this.net.hostSlot;
-    return isHost && (this.onlineRoomPhase === 'waiting' || this.onlineRoomPhase === 'match_end');
+    return (
+      this.canManageCurrentRoom() &&
+      (this.onlineRoomPhase === 'waiting' || this.onlineRoomPhase === 'match_end')
+    );
   }
 
   private updateMapSelectorVisibility(): void {
@@ -3388,14 +3396,14 @@ export class RivalsGame {
       this.refs.mapLockedNote.classList.add('hidden');
       return;
     }
-    const isHost = this.net.slot === this.net.hostSlot;
-    const canEdit = isHost && (this.onlineRoomPhase === 'waiting' || this.onlineRoomPhase === 'match_end');
+    const canManage = this.canManageCurrentRoom();
+    const canEdit = canManage && (this.onlineRoomPhase === 'waiting' || this.onlineRoomPhase === 'match_end');
     this.refs.mapFieldGroup.classList.toggle('hidden', !canEdit);
     this.refs.mapLockedNote.classList.toggle('hidden', canEdit);
     if (!canEdit) {
-      this.refs.mapLockedNote.textContent = isHost
+      this.refs.mapLockedNote.textContent = canManage
         ? "Xaritani faqat o'yin tugagach o'zgartirish mumkin."
-        : "Xaritani faqat xona yaratuvchisi o'yin tugagach o'zgartirishi mumkin.";
+        : "Xaritani faqat xona yaratuvchisi yoki do'stini taklif qilgan o'yinchi o'zgartira oladi.";
     }
   }
 
@@ -3702,9 +3710,9 @@ export class RivalsGame {
   }
 
   private updateBotControlsUI(): void {
-    const inRoom = this.gameMode === 'online' && Boolean(this.net.roomCode);
-    this.refs.mpBotPanel.classList.toggle('hidden', !inRoom);
-    if (!inRoom) return;
+    const canManage = this.canManageCurrentRoom();
+    this.refs.mpBotPanel.classList.toggle('hidden', !canManage);
+    if (!canManage) return;
 
     const t0 = this.roomPlayers.filter((p) => p.team === 0);
     const t1 = this.roomPlayers.filter((p) => p.team === 1);
@@ -3759,6 +3767,7 @@ export class RivalsGame {
     if (this.net.roomCode) {
       this.net.send({ type: 'leave_room' });
       this.net.roomCode = null;
+      this.net.managerSlots = [];
     }
     this.onlineMatchActive = false;
     this.onlineSpectating = false;
@@ -4425,19 +4434,21 @@ export class RivalsGame {
     }
   }
 
-  private updateRoomLobbyControls(phase: string, hostSlot: number, players: RoomPlayerInfo[]): void {
-    const isHost = hostSlot === this.net.slot;
+  private updateRoomLobbyControls(phase: string, _hostSlot: number, players: RoomPlayerInfo[]): void {
+    const canManage = this.canManageCurrentRoom();
     const c0 = players.filter((p) => p.team === 0).length;
     const c1 = players.filter((p) => p.team === 1).length;
     const readyTeams = c0 >= 1 && c1 >= 1;
     this.refs.mpSwitchTeamBtn.classList.toggle('hidden', phase !== 'waiting' && phase !== 'match_end');
     this.updateBotControlsUI();
     if (phase === 'waiting') {
-      this.refs.mpStartBtn.classList.toggle('hidden', !(isHost && readyTeams));
+      this.refs.mpStartBtn.classList.toggle('hidden', !(canManage && readyTeams));
       this.refs.playBtn.classList.add('hidden');
       this.refs.mpStatus.textContent = !readyTeams
-        ? `Do'st chaqiring yoki "+1 BOT" tugmasi bilan bot qo'shing (KO'K ${c0}/3 • QIZIL ${c1}/3).`
-        : isHost
+        ? canManage
+          ? `Do'st chaqiring yoki "+1 BOT" tugmasi bilan bot qo'shing (KO'K ${c0}/3 • QIZIL ${c1}/3).`
+          : `Xona egasi o'yinchilar/botlarni sozlamoqda (KO'K ${c0}/3 • QIZIL ${c1}/3)...`
+        : canManage
           ? `3v3 tayyor (KO'K ${c0} vs QIZIL ${c1})! "O'YINNI BOSHLASH" tugmasini bosing.`
           : `KO'K ${c0} vs QIZIL ${c1} tayyor! Xona egasi boshlashi kutilmoqda...`;
     } else {
@@ -4736,6 +4747,7 @@ export class RivalsGame {
     if (this.gameMode === 'online' && this.net.roomCode) {
       this.net.send({ type: 'leave_room' });
       this.net.roomCode = null;
+      this.net.managerSlots = [];
       this.onlineMatchActive = false;
       this.onlineSpectating = false;
       this.onlineRoomPhase = 'waiting';
@@ -5357,7 +5369,8 @@ export class RivalsGame {
     const weaponBadge = `<span class="kf-weapon-wrap">${svgIcon}<span class="kf-weapon">${wSafe}</span></span>`;
     item.innerHTML = `<span class="${localWon ? 'kf-you' : 'kf-bot'}">${kSafe}</span>${weaponBadge}${hsTag}<span class="${localWon ? 'kf-bot' : 'kf-you'}">${vSafe}</span>`;
     this.refs.killFeed.prepend(item);
-    while (this.refs.killFeed.children.length > 4) {
+    const maxItems = this.useTouch() ? 3 : 4;
+    while (this.refs.killFeed.children.length > maxItems) {
       this.refs.killFeed.lastChild?.remove();
     }
     setTimeout(() => item.remove(), 4800);
@@ -5635,7 +5648,7 @@ export class RivalsGame {
       this.refs.overlaySubtitle.textContent =
         this.gameMode === 'training'
           ? "Training to'xtatilgan. Xarita, qurol yoki nishonlarni o'zgartirib davom eting."
-          : this.gameMode === 'online' && this.net.roomCode
+          : this.canManageCurrentRoom()
             ? "O'yin to'xtatilgan. Pastdan ikki jamoaga +1 BOT qo'shish / −1 BOT chiqarish yoki davom etish mumkin."
             : "O'yin to'xtatilgan. Sozlamalarni o'zgartiring yoki davom eting.";
       this.refs.statsRow.classList.add('hidden');

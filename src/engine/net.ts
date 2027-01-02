@@ -62,6 +62,7 @@ export type ServerMsg =
       code: string;
       slot: number;
       hostSlot: number;
+      managerSlots?: number[];
       name: string;
       mapId: MapId;
       botDifficulty?: Difficulty;
@@ -78,6 +79,7 @@ export type ServerMsg =
       type: 'room_update';
       code: string;
       hostSlot: number;
+      managerSlots?: number[];
       mapId: MapId;
       botDifficulty?: Difficulty;
       locked: boolean;
@@ -218,6 +220,7 @@ export class NetClient {
   public roomCode: string | null = null;
   public slot = 0;
   public hostSlot = 0;
+  public managerSlots: number[] = [];
   public authToken: string | null = null;
 
   public onMessage?: (msg: ServerMsg) => void;
@@ -282,8 +285,10 @@ export class NetClient {
           this.roomCode = msg.code;
           this.slot = msg.slot;
           this.hostSlot = msg.hostSlot;
+          this.managerSlots = Array.isArray(msg.managerSlots) ? msg.managerSlots : [msg.hostSlot];
         } else if (msg.type === 'room_update') {
           this.hostSlot = msg.hostSlot;
+          this.managerSlots = Array.isArray(msg.managerSlots) ? msg.managerSlots : [msg.hostSlot];
         }
         this.onMessage?.(msg);
       };
@@ -295,6 +300,7 @@ export class NetClient {
         this.connected = false;
         this.pingMs = 0;
         this.roomCode = null;
+        this.managerSlots = [];
         this.onStatusChange?.(false, 'Server bilan aloqa uzildi');
       };
 
@@ -341,5 +347,6 @@ export class NetClient {
     this.connected = false;
     this.pingMs = 0;
     this.roomCode = null;
+    this.managerSlots = [];
   }
 }

@@ -413,30 +413,30 @@ body {
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
 }
 
-/* Upgraded Esports Kill / Knock Feed */
+/* Compact Esports Kill Feed */
 .kill-feed {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   align-items: flex-end;
   pointer-events: none;
 }
 
 .kf-item {
-  background: rgba(8, 13, 24, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-left: 3px solid var(--accent-cyan);
-  border-radius: 4px;
-  padding: 5px 10px;
-  font-size: 11px;
+  background: rgba(8, 13, 24, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 2.5px solid var(--accent-cyan);
+  border-radius: 3px;
+  padding: 3px 7px;
+  font-size: 10px;
   font-weight: 800;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   transform: skewX(-10deg);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
-  animation: kfIn 0.2s ease-out;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.34);
+  animation: kfIn 0.18s ease-out;
   white-space: nowrap;
 }
 
@@ -446,7 +446,7 @@ body {
 
 .kf-item.bot-kill {
   border-left-color: var(--accent-coral);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4), 0 0 10px rgba(255, 82, 82, 0.18);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36), 0 0 8px rgba(255, 82, 82, 0.16);
 }
 
 .kf-item.is-hs {
@@ -456,24 +456,24 @@ body {
 .kf-weapon-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  padding: 1px 4px;
   border-radius: 3px;
 }
 
 .kf-weapon-wrap .w-slot-icon {
-  width: 28px;
-  height: 12px;
+  width: 20px;
+  height: 9px;
   color: #ffffff;
 }
 
 .kf-weapon {
   color: var(--accent-amber);
-  font-size: 9px;
+  font-size: 8px;
   font-weight: 900;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
 }
 
 .kf-you {
@@ -489,16 +489,21 @@ body {
 .kf-hs {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   background: rgba(255, 82, 82, 0.22);
   border: 1px solid rgba(255, 179, 0, 0.72);
   color: #ffe066;
-  padding: 1px 5px;
+  padding: 1px 4px;
   border-radius: 3px;
-  font-size: 9px;
+  font-size: 8px;
   font-weight: 900;
-  letter-spacing: 0.06em;
-  box-shadow: 0 0 8px rgba(255, 179, 0, 0.35);
+  letter-spacing: 0.05em;
+  box-shadow: 0 0 6px rgba(255, 179, 0, 0.3);
+}
+
+.kf-hs svg {
+  width: 9px;
+  height: 9px;
 }
 
 @keyframes kfIn {
@@ -1982,6 +1987,42 @@ body.touch-active .reload-track {
 
 body.touch-active .kill-feed {
   transform-origin: center;
+  gap: 3px;
+}
+
+body.touch-active .kf-item {
+  padding: 2px 6px;
+  font-size: 9px;
+  gap: 4px;
+  border-left-width: 2px;
+}
+
+body.touch-active .kf-weapon-wrap {
+  padding: 1px 3px;
+}
+
+body.touch-active .kf-weapon-wrap .w-slot-icon {
+  width: 17px;
+  height: 8px;
+}
+
+body.touch-active .kf-weapon {
+  display: none;
+}
+
+body.touch-active .kf-hs {
+  padding: 1px 3px;
+  font-size: 7.5px;
+}
+
+body.touch-active .hud-chat-box {
+  width: min(240px, 46vw);
+  bottom: 122px;
+}
+
+body.touch-active .hud-chat-item {
+  padding: 3px 6px;
+  font-size: 10px;
 }
 
 @media (max-width: 740px) {
@@ -2023,10 +2064,18 @@ body.touch-active .kill-feed {
   .menu-nav {
     margin: 6px 0 8px;
     padding: 3px;
+    gap: 3px;
+    flex-wrap: nowrap;
   }
   .menu-tab {
-    padding: 7px 6px;
-    font-size: 11px;
+    padding: 6px 5px;
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    gap: 3px;
+    white-space: nowrap;
+  }
+  .menu-tab .nav-ico {
+    display: none;
   }
   .tab-pane {
     min-height: 0;
@@ -2053,6 +2102,50 @@ body.touch-active .kill-feed {
   }
   .editor-sliders {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* Compact single-row side-by-side Pause / Match-End footer actions on mobile */
+@media (max-height: 520px), (pointer: coarse), (max-width: 768px) {
+  body:not(.pubg-lobby) .panel-footer {
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 8px;
+    padding-top: 8px;
+  }
+  body:not(.pubg-lobby) .panel-footer .play-btn {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    min-height: 36px;
+    padding: 8px 12px;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    border-radius: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  body:not(.pubg-lobby) .panel-footer .footer-sub-actions {
+    display: contents;
+    margin-top: 0;
+  }
+  body:not(.pubg-lobby) .panel-footer .secondary-btn,
+  body:not(.pubg-lobby) .panel-footer .lobby-exit-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 36px;
+    padding: 8px 10px;
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    border-radius: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  body:not(.pubg-lobby) .panel-footer .hint {
+    display: none;
   }
 }
 
