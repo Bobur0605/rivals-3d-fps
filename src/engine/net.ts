@@ -213,6 +213,7 @@ export class NetClient {
         window.clearTimeout(failTimeout);
         this.stopPing();
         this.connected = false;
+        this.pingMs = 0;
         this.roomCode = null;
         this.onStatusChange?.(false, 'Server bilan aloqa uzildi');
       };
@@ -226,9 +227,11 @@ export class NetClient {
 
   private startPing(): void {
     this.stopPing();
+    // Measure immediately on connect so HUD displays real RTT right away
+    this.send({ type: 'ping', t: performance.now() });
     this.pingTimer = window.setInterval(() => {
       this.send({ type: 'ping', t: performance.now() });
-    }, 2000);
+    }, 1500);
   }
 
   private stopPing(): void {
@@ -252,6 +255,7 @@ export class NetClient {
       this.ws = null;
     }
     this.connected = false;
+    this.pingMs = 0;
     this.roomCode = null;
   }
 }

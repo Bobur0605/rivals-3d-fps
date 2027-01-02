@@ -413,6 +413,11 @@ export class RivalsGame {
 
   private fpsFrames = 0;
   private fpsTimer = 0;
+  private httpPingMs: number | null = null;
+  private httpPingTimer = 0;
+  private httpPingInFlight = false;
+  private lastPingText = '';
+  private lastPingTier: '' | 'good' | 'warn' | 'bad' = '';
 
   private readonly detachPlayerInput: () => void;
   private readonly detachWeaponInput: () => void;
@@ -545,7 +550,6 @@ export class RivalsGame {
         this.refs.onlineBox.classList.remove('in-room');
         this.refs.mpRoomPill.classList.add('hidden');
         this.refs.mpStartBtn.classList.add('hidden');
-        this.refs.pingCounter.classList.add('hidden');
         this.updateMapSelectorVisibility();
         if (info) this.refs.mpStatus.textContent = info;
       }
@@ -2385,7 +2389,6 @@ export class RivalsGame {
     this.refs.onlineBox.classList.add('hidden');
     this.refs.onlineBox.classList.remove('in-room');
     this.refs.mpPassPrompt.classList.add('hidden');
-    this.refs.pingCounter.classList.add('hidden');
     this.refs.mpRoomPill.classList.add('hidden');
     this.refs.mpStartBtn.classList.add('hidden');
 
@@ -2549,7 +2552,6 @@ export class RivalsGame {
       this.refs.mpRoomCode.textContent = msg.code;
       this.refs.mpRoomMap.textContent = MAP_NAMES[msg.mapId] ?? msg.mapId;
       this.refs.mpRoomLock.classList.toggle('hidden', !msg.locked);
-      this.refs.pingCounter.classList.remove('hidden');
       this.syncRemotePlayers(msg.players);
       if (msg.phase !== 'waiting') {
         this.onlineMatchActive = true;
@@ -3057,6 +3059,7 @@ export class RivalsGame {
   }
 
   private enterPlaySession(): void {
+    this.httpPingTimer = 0;
     if (this.useTouch()) {
       this.isLocked = true;
       this.lobbyStage.group.visible = false;
@@ -3196,7 +3199,6 @@ export class RivalsGame {
       this.refs.onlineBox.classList.remove('in-room');
       this.refs.mpRoomPill.classList.add('hidden');
       this.refs.mpStartBtn.classList.add('hidden');
-      this.refs.pingCounter.classList.add('hidden');
       this.refs.mpStatus.textContent = "Lobbyga qaytdingiz — xona yarating yoki ro'yxatdan tanlang";
       this.refs.playBtn.classList.add('hidden');
       void this.refreshRoomList();
@@ -4243,7 +4245,6 @@ export class RivalsGame {
             });
           }
         }
-        this.refs.pingCounter.textContent = `${this.net.pingMs} ms`;
       } else if (this.gameMode === 'training') {
         if (this.trainingHealTimer > 0) {
           this.trainingHealTimer -= dt;
@@ -4368,6 +4369,7 @@ export class RivalsGame {
         );
       }
 
+      this.updatePingHud(dt);
       this.updateHud(hudState.moveState, hudState.speed, weaponHud);
       this.updateBotLabel();
     } else {
@@ -4433,6 +4435,63 @@ export class RivalsGame {
       this.diagRenderMsSum = 0;
     }
   };
+
+  private probeHttpPing(): void {
+    if (this.httpPingInFlight) return;
+    this.httpPingInFlight = true;
+    const started = performance.now();
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = ctrl ? window.setTimeout(() => ctrl.abort(), 4000) : 0;
+
+    void fetch('/health?source=ping', {
+      method: 'HEAD',
+      cache: 'no-store',
+      signal: ctrl?.signal,
+    })
+      .then((res) => {
+        if (res.ok) {
+          this.httpPingMs = Math.max(1, Math.round(performance.now() - started));
+        } else {
+          this.httpPingMs = null;
+        }
+      })
+      .catch(() => {
+        this.httpPingMs = null;
+      })
+      .finally(() => {
+        if (timeoutId) window.clearTimeout(timeoutId);
+        this.httpPingInFlight = false;
+      });
+  }
+
+  private updatePingHud(dt: number): void {
+    let ms: number | null = null;
+    if (this.net.connected) {
+      ms = this.net.pingMs > 0 ? this.net.pingMs : this.httpPingMs;
+    } else {
+      this.httpPingTimer -= dt;
+      if (this.httpPingTimer <= 0) {
+        this.httpPingTimer = 2.5;
+        this.probeHttpPing();
+      }
+      ms = this.httpPingMs;
+    }
+
+    const nextText = ms !== null ? `${ms} ms` : '-- ms';
+    const nextTier: '' | 'good' | 'warn' | 'bad' =
+      ms === null ? '' : ms < 70 ? 'good' : ms < 140 ? 'warn' : 'bad';
+
+    if (this.lastPingText !== nextText) {
+      this.lastPingText = nextText;
+      this.refs.pingCounter.textContent = nextText;
+    }
+    if (this.lastPingTier !== nextTier) {
+      this.lastPingTier = nextTier;
+      this.refs.pingCounter.classList.toggle('ping-good', nextTier === 'good');
+      this.refs.pingCounter.classList.toggle('ping-warn', nextTier === 'warn');
+      this.refs.pingCounter.classList.toggle('ping-bad', nextTier === 'bad');
+    }
+  }
 
   private updateBotLabel(): void {
     if (this.gameMode === 'training' || this.respawnHideTimer > 0) {

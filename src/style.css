@@ -591,13 +591,42 @@ body {
 
 .hud-ping {
   color: var(--accent-cyan);
-  font-size: 10px;
-  font-weight: 800;
-  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  padding: 6px 11px;
   border-radius: 4px;
-  border: 1px solid rgba(0, 229, 255, 0.35);
+  border: 1px solid rgba(0, 229, 255, 0.4);
+  background: rgba(8, 13, 24, 0.86);
   font-variant-numeric: tabular-nums;
   transform: skewX(-12deg);
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.hud-ping::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+  flex-shrink: 0;
+}
+
+.hud-ping.ping-good {
+  color: var(--accent-emerald);
+  border-color: rgba(0, 230, 118, 0.45);
+}
+
+.hud-ping.ping-warn {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.48);
+}
+
+.hud-ping.ping-bad {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.52);
 }
 
 /* Skewed Competitive Esports Scoreboard */
@@ -1535,6 +1564,7 @@ body.hud-editing .kill-feed {
 /* Disable interactive buttons inside dragged HUD groups while editing */
 body.hud-editing #pause-btn,
 body.hud-editing #fps-counter,
+body.hud-editing #ping-counter,
 body.hud-editing .w-slot,
 body.hud-editing .kf-item {
   pointer-events: none !important;
@@ -1847,12 +1877,6 @@ body.touch-active .dash-hint {
 
 body.touch-active .hud-top {
   inset: 0;
-}
-
-body.touch-active .hud-ping {
-  position: fixed;
-  top: max(8px, env(safe-area-inset-top));
-  left: max(12px, env(safe-area-inset-left));
 }
 
 body.touch-active .weapon-slots {
