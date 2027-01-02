@@ -64,7 +64,8 @@ export const HUD_ELEMENT_LABELS: Record<HudElementId, string> = {
 
 export interface GameSettings {
   sens: number; // 0.2 - 3.0 multiplier
-  adsSens: number; // 0.2 - 1.0 scoped multiplier
+  adsSens: number; // 0.2 - 2.0 FOV-compensated sniper scope sensitivity ratio (0.80 = 20% slower than normal)
+  adsSensVersion?: number;
   volume: number; // 0.0 - 1.0
   fov: number; // 65 - 105 degrees
   mode: LoadoutMode;
@@ -85,6 +86,7 @@ export interface GameSettings {
 
 export const SETTINGS_KEY = 'rivals3d_settings';
 export const BASE_SENSITIVITY = 0.0022;
+export const ADS_SENS_VERSION = 2;
 
 export function getDefaultHudLayout(leftHanded = false): MobileHudLayout {
   const base: MobileHudLayout = {
@@ -143,7 +145,8 @@ export function mirrorHudLayout(layout: MobileHudLayout): MobileHudLayout {
 
 export const DEFAULT_SETTINGS: GameSettings = {
   sens: 1.0,
-  adsSens: 0.42,
+  adsSens: 0.8,
+  adsSensVersion: ADS_SENS_VERSION,
   volume: 0.55,
   fov: 78,
   mode: 'all',
@@ -205,9 +208,14 @@ export function loadSettings(): GameSettings {
     if (typeof parsed.sens === 'number' && Number.isFinite(parsed.sens)) {
       out.sens = clamp(parsed.sens, 0.2, 3.0);
     }
-    if (typeof parsed.adsSens === 'number' && Number.isFinite(parsed.adsSens)) {
-      out.adsSens = clamp(parsed.adsSens, 0.2, 1.0);
+    if (
+      parsed.adsSensVersion === ADS_SENS_VERSION &&
+      typeof parsed.adsSens === 'number' &&
+      Number.isFinite(parsed.adsSens)
+    ) {
+      out.adsSens = clamp(parsed.adsSens, 0.2, 2.0);
     }
+    out.adsSensVersion = ADS_SENS_VERSION;
     if (typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)) {
       out.volume = clamp(parsed.volume, 0.0, 1.0);
     }
@@ -262,7 +270,10 @@ export function loadSettings(): GameSettings {
 
 export function saveSettings(settings: GameSettings): void {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ ...settings, adsSensVersion: ADS_SENS_VERSION })
+    );
   } catch {
     // Ignore storage access errors
   }

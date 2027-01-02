@@ -179,6 +179,8 @@ new RivalsGame(canvas, {
   touchModeToggle: document.getElementById('touch-mode-toggle')!,
   touchSensSlider: document.getElementById('touch-sens-slider') as HTMLInputElement,
   touchSensValue: document.getElementById('touch-sens-value')!,
+  mobileAdsSensSlider: document.getElementById('mobile-ads-sens-slider') as HTMLInputElement,
+  mobileAdsSensValue: document.getElementById('mobile-ads-sens-value')!,
   sprintRadiusSlider: document.getElementById('sprint-radius-slider') as HTMLInputElement,
   sprintRadiusValue: document.getElementById('sprint-radius-value')!,
   btnSizeSlider: document.getElementById('btn-size-slider') as HTMLInputElement,

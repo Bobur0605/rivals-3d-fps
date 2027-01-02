@@ -248,6 +248,8 @@ export interface GameHudRefs {
   touchModeToggle: HTMLElement;
   touchSensSlider: HTMLInputElement;
   touchSensValue: HTMLElement;
+  mobileAdsSensSlider: HTMLInputElement;
+  mobileAdsSensValue: HTMLElement;
   sprintRadiusSlider: HTMLInputElement;
   sprintRadiusValue: HTMLElement;
   btnSizeSlider: HTMLInputElement;
@@ -631,7 +633,7 @@ export class RivalsGame {
         this.isLocked &&
         !this.player.dead &&
         this.phase === 'playing' &&
-        (this.gyroMode === 'always' || (this.gyroMode === 'ads' && this.player.sensScale < 0.99))
+        (this.gyroMode === 'always' || (this.gyroMode === 'ads' && this.weapons.isScoped()))
     );
 
     this.buildWeaponSlotsHud();
@@ -1139,9 +1141,14 @@ export class RivalsGame {
   }
 
   private applyAdsSensitivity(mult: number): void {
-    this.weapons.adsSensMult = mult;
-    this.refs.adsSensSlider.value = mult.toFixed(2);
-    this.refs.adsSensValue.textContent = `${mult.toFixed(2)}x`;
+    const clamped = Math.min(2.0, Math.max(0.2, mult));
+    this.weapons.setAdsSensMult(clamped);
+    const valStr = clamped.toFixed(2);
+    const pctStr = `${Math.round(clamped * 100)}%`;
+    this.refs.adsSensSlider.value = valStr;
+    this.refs.adsSensValue.textContent = pctStr;
+    this.refs.mobileAdsSensSlider.value = valStr;
+    this.refs.mobileAdsSensValue.textContent = pctStr;
   }
 
   private applyVolume(vol: number): void {
@@ -1154,6 +1161,7 @@ export class RivalsGame {
     this.player.baseFov = fov;
     this.camera.fov = fov;
     this.camera.updateProjectionMatrix();
+    this.weapons.refreshScopedSensitivity();
     this.refs.fovSlider.value = String(Math.round(fov));
     this.refs.fovValue.textContent = `${Math.round(fov)}°`;
   }
@@ -1277,6 +1285,10 @@ export class RivalsGame {
     this.refs.touchSensSlider.addEventListener('input', () => {
       this.touchLookSens = Number(this.refs.touchSensSlider.value);
       this.syncMobileControlsUI();
+      this.saveSettings();
+    });
+    this.refs.mobileAdsSensSlider.addEventListener('input', () => {
+      this.applyAdsSensitivity(Number(this.refs.mobileAdsSensSlider.value));
       this.saveSettings();
     });
     this.refs.sprintRadiusSlider.addEventListener('input', () => {

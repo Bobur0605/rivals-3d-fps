@@ -322,7 +322,35 @@ export class WeaponManager {
     if (!silent) this.audio.playSwitch();
   }
 
-  public adsSensMult = 0.42;
+  public adsSensMult = 0.8;
+
+  public isScoped(): boolean {
+    return this.scoped;
+  }
+
+  public setAdsSensMult(mult: number): void {
+    this.adsSensMult = mult;
+    if (this.scoped) {
+      this.player.sensScale = this.computeScopedSensScale();
+    }
+  }
+
+  public refreshScopedSensitivity(): void {
+    if (this.scoped) {
+      this.player.sensScale = this.computeScopedSensScale();
+    }
+  }
+
+  private computeScopedSensScale(): number {
+    const adsFov = WEAPONS[this.activeId].adsFov;
+    if (adsFov === undefined) return 1.0;
+    // True FOV-compensated sniper scope sensitivity:
+    // 1.00 (100%) matches hipfire screen-space speed; 0.80 (80%, default) is 20% slower than normal.
+    const baseHalfRad = THREE.MathUtils.degToRad(Math.max(40, this.player.baseFov) * 0.5);
+    const adsHalfRad = THREE.MathUtils.degToRad(Math.max(5, adsFov) * 0.5);
+    const fovZoomRatio = Math.tan(adsHalfRad) / Math.tan(baseHalfRad);
+    return fovZoomRatio * this.adsSensMult;
+  }
 
   private resetScopeState(): void {
     this.scopeBtnHeld = false;
@@ -336,7 +364,7 @@ export class WeaponManager {
   private setScoped(val: boolean): void {
     this.scoped = val && WEAPONS[this.activeId].adsFov !== undefined;
     this.player.setFovOverride(this.scoped ? WEAPONS[this.activeId].adsFov! : null);
-    this.player.sensScale = this.scoped ? this.adsSensMult : 1.0;
+    this.player.sensScale = this.scoped ? this.computeScopedSensScale() : 1.0;
     this.rigs[this.activeId].root.visible = !this.scoped;
   }
 
