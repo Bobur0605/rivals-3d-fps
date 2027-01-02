@@ -900,7 +900,10 @@ export class RivalsGame {
 
   private switchMenuTab(tab: string): void {
     this.refs.menuNav.querySelectorAll<HTMLButtonElement>('.menu-tab').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === tab);
+      const isCurrent = btn.dataset.tab === tab;
+      btn.classList.toggle('active', isCurrent);
+      if (isCurrent) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
     });
     this.refs.overlay.querySelectorAll<HTMLElement>('.tab-pane').forEach((pane) => {
       pane.classList.toggle('active', pane.dataset.pane === tab);
