@@ -2,9 +2,9 @@ name: Keep Render Server Awake
 
 on:
   schedule:
-    # Ping every 10 minutes so Render free tier never hits its 15-minute idle spin-down
-    # and cloud Postgres (Supabase/Neon) stays active.
-    - cron: '*/10 * * * *'
+    # Ping every 10 minutes ONLY during active hours: 08:00-22:50 Tashkent time (UTC+5 => 03:00-17:50 UTC).
+    # Night hours (23:00-08:00 Tashkent) let Render sleep to preserve shared free monthly hours (~450h/mo).
+    - cron: '*/10 3-17 * * *'
   workflow_dispatch:
 
 concurrency:

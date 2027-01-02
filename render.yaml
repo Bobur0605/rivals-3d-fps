@@ -18,6 +18,12 @@ services:
         sync: false
       - key: KEEP_ALIVE_ENABLED
         value: "true"
+      - key: KEEP_ALIVE_TZ_OFFSET_HOURS
+        value: "5"
+      - key: KEEP_ALIVE_START_HOUR
+        value: "8"
+      - key: KEEP_ALIVE_END_HOUR
+        value: "23"
       - key: KEEP_ALIVE_URL
         sync: false
       - key: SESSION_SECRET

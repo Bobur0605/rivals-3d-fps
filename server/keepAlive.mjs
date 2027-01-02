@@ -2,6 +2,32 @@ const DEFAULT_INTERVAL_MS = 9 * 60 * 1000; // 9 minutes (< Render's 15-minute id
 const MIN_INTERVAL_MS = 60 * 1000;
 const MAX_INTERVAL_MS = 14 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_TZ_OFFSET_HOURS = 5; // Asia/Tashkent (UTC+5, no DST)
+const DEFAULT_START_HOUR = 8; // 08:00 local
+const DEFAULT_END_HOUR = 23; // 23:00 local (sleeps 23:00-08:00 to preserve Render free hours)
+
+function parseHour(raw, fallback, allow24 = false) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const n = Number(raw);
+  const max = allow24 ? 24 : 23;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(max, Math.floor(n)));
+}
+
+function parseTzOffset(raw, fallback) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(-12, Math.min(14, n));
+}
+
+function formatHour(h) {
+  return `${String(h).padStart(2, '0')}:00`;
+}
+
+function formatTz(offset) {
+  return `UTC${offset >= 0 ? `+${offset}` : offset}`;
+}
 
 function normalizeBaseUrl(raw) {
   const trimmed = String(raw || '').trim();
@@ -45,6 +71,9 @@ export class KeepAliveManager {
     this.onDbHeartbeat = typeof onDbHeartbeat === 'function' ? onDbHeartbeat : null;
     this.timer = null;
     this.intervalMs = resolveIntervalMs();
+    this.tzOffsetHours = parseTzOffset(process.env.KEEP_ALIVE_TZ_OFFSET_HOURS, DEFAULT_TZ_OFFSET_HOURS);
+    this.startHour = parseHour(process.env.KEEP_ALIVE_START_HOUR, DEFAULT_START_HOUR, false);
+    this.endHour = parseHour(process.env.KEEP_ALIVE_END_HOUR, DEFAULT_END_HOUR, true);
     this.enabled = false;
     this.targetUrl = '';
     this.startedAt = null;
@@ -53,6 +82,25 @@ export class KeepAliveManager {
     this.lastError = null;
     this.okCount = 0;
     this.failCount = 0;
+    this.quietLogged = false;
+  }
+
+  isWithinActiveWindow(now = new Date()) {
+    if (this.startHour === 0 && this.endHour === 24) return true;
+    if (this.startHour === this.endHour) return true;
+    const localMs = now.getTime() + this.tzOffsetHours * 3_600_000;
+    const localHour = new Date(localMs).getUTCHours();
+    if (this.startHour < this.endHour) {
+      return localHour >= this.startHour && localHour < this.endHour;
+    }
+    return localHour >= this.startHour || localHour < this.endHour;
+  }
+
+  getActiveWindowLabel() {
+    if ((this.startHour === 0 && this.endHour === 24) || this.startHour === this.endHour) {
+      return `24/7 (${formatTz(this.tzOffsetHours)})`;
+    }
+    return `${formatHour(this.startHour)}-${formatHour(this.endHour)} ${formatTz(this.tzOffsetHours)}`;
   }
 
   resolveTargetUrl() {
@@ -93,11 +141,22 @@ export class KeepAliveManager {
     }
 
     console.log(
-      `[RIVALS] Keep-alive active: pinging ${this.targetUrl} every ${Math.round(this.intervalMs / 60000)}m`
+      `[RIVALS] Keep-alive active: pinging ${this.targetUrl} every ${Math.round(this.intervalMs / 60000)}m (${this.getActiveWindowLabel()})`
     );
   }
 
   async pingNow(source = 'self') {
+    if (source === 'interval' && !this.isWithinActiveWindow()) {
+      if (!this.quietLogged) {
+        this.quietLogged = true;
+        console.log(
+          `[RIVALS] Keep-alive tungi rejim (${this.getActiveWindowLabel()} dan tashqarida) — Render limitini tejash uchun ping to‘xtatildi.`
+        );
+      }
+      return;
+    }
+    this.quietLogged = false;
+
     const started = Date.now();
     try {
       if (this.onDbHeartbeat) {
@@ -153,6 +212,8 @@ export class KeepAliveManager {
   getStatus() {
     return {
       enabled: this.enabled,
+      activeWindow: this.getActiveWindowLabel(),
+      inActiveWindow: this.isWithinActiveWindow(),
       intervalMs: this.intervalMs,
       lastPingAt: this.lastPingAt,
       lastStatus: this.lastStatus,
