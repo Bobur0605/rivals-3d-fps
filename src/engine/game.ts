@@ -9,7 +9,7 @@ import { GyroController, type GyroMode } from './gyro';
 import { LobbyStage } from './lobbyStage';
 import { NetClient, type RoomPlayerInfo, type RoomSummary, type ServerMsg } from './net';
 import { PlayerController } from './player';
-import { MiniRadar } from './radar';
+import { MiniRadar, type RadarBlip } from './radar';
 import { RemotePlayer } from './remotePlayer';
 import {
   BASE_SENSITIVITY,
@@ -288,7 +288,7 @@ export class RivalsGame {
   private diagCpuMsSum = 0;
   private lastDamageDirOpacity = '';
   private lastVignetteOpacity = '';
-  private radarTimer = 0;
+  private readonly radarBlips: RadarBlip[] = [];
   private readonly botNameEl: Element | null;
   private lastBotName = '';
   private lastBotHpPct = -1;
@@ -4303,64 +4303,69 @@ export class RivalsGame {
         }
       }
 
-      this.radarTimer += dt;
-      if (this.radarTimer >= 0.033) {
-        this.radarTimer = 0;
-        if (isOnline) {
-          const opponents = Array.from(this.remotePlayers.entries())
-            .filter(([slot]) => !spectatedMate || slot !== spectatedMate.slot)
-            .map(([slot, rp]) => ({
-              pos: rp.position,
-              alive: rp.alive,
-              alertTimer: this.remoteAlertTimers.get(slot) ?? 0,
-              teammate: rp.isTeammate,
-            }));
-          this.radar.render(
-            {
-              playerPos: spectatedMate ? spectatedMate.position : this.player.position,
-              playerYaw: spectatedMate ? spectatedMate.camYaw : this.player.yaw,
-              botPos: this.bot.position,
-              botAlive: false,
-              botAlertTimer: 0,
-              opponents,
-              grenades: this.weapons.getGrenadePositions(),
-            },
-            this.elapsed
-          );
-        } else if (this.gameMode === 'training') {
-          const targets = this.trainingTargetsEnabled
-            ? this.trainingRange.targets.map((t) => ({
-                pos: t.position,
-                alive: t.alive,
-                alertTimer: 0,
-                teammate: false,
-              }))
-            : [];
-          this.radar.render(
-            {
-              playerPos: this.player.position,
-              playerYaw: this.player.yaw,
-              botPos: this.bot.position,
-              botAlive: false,
-              botAlertTimer: 0,
-              opponents: targets,
-              grenades: this.weapons.getGrenadePositions(),
-            },
-            this.elapsed
-          );
-        } else {
-          this.radar.render(
-            {
-              playerPos: this.player.position,
-              playerYaw: this.player.yaw,
-              botPos: this.bot.position,
-              botAlive: this.bot.alive,
-              botAlertTimer: this.botAlertTimer,
-              grenades: this.weapons.getGrenadePositions(),
-            },
-            this.elapsed
-          );
+      // Render minimap every animation frame at full display FPS (zero artificial 30 FPS cap)
+      const grenades = this.weapons.getGrenadePositions();
+      if (isOnline) {
+        this.radarBlips.length = 0;
+        for (const [slot, rp] of this.remotePlayers.entries()) {
+          if (spectatedMate && slot === spectatedMate.slot) continue;
+          this.radarBlips.push({
+            pos: rp.position,
+            alive: rp.alive,
+            alertTimer: this.remoteAlertTimers.get(slot) ?? 0,
+            teammate: rp.isTeammate,
+          });
         }
+        this.radar.render(
+          {
+            playerPos: spectatedMate ? spectatedMate.position : this.player.position,
+            playerYaw: spectatedMate ? spectatedMate.camYaw : this.player.yaw,
+            botPos: this.bot.position,
+            botAlive: false,
+            botAlertTimer: 0,
+            opponents: this.radarBlips,
+            grenades,
+          },
+          this.elapsed
+        );
+      } else if (this.gameMode === 'training') {
+        this.radarBlips.length = 0;
+        if (this.trainingTargetsEnabled) {
+          const targets = this.trainingRange.targets;
+          for (let i = 0; i < targets.length; i++) {
+            const t = targets[i];
+            this.radarBlips.push({
+              pos: t.position,
+              alive: t.alive,
+              alertTimer: 0,
+              teammate: false,
+            });
+          }
+        }
+        this.radar.render(
+          {
+            playerPos: this.player.position,
+            playerYaw: this.player.yaw,
+            botPos: this.bot.position,
+            botAlive: false,
+            botAlertTimer: 0,
+            opponents: this.radarBlips,
+            grenades,
+          },
+          this.elapsed
+        );
+      } else {
+        this.radar.render(
+          {
+            playerPos: this.player.position,
+            playerYaw: this.player.yaw,
+            botPos: this.bot.position,
+            botAlive: this.bot.alive,
+            botAlertTimer: this.botAlertTimer,
+            grenades,
+          },
+          this.elapsed
+        );
       }
 
       this.updateHud(hudState.moveState, hudState.speed, weaponHud);
