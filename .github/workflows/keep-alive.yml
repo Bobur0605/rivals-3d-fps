@@ -1,10 +1,10 @@
-name: Keep Render Server Awake
+name: Keep Render Servers Awake
 
 on:
   schedule:
-    # Ping every 10 minutes ONLY during active hours: 08:00-22:50 Tashkent time (UTC+5 => 03:00-17:50 UTC).
-    # Night hours (23:00-08:00 Tashkent) let Render sleep to preserve shared free monthly hours (~450h/mo).
-    - cron: '*/10 3-17 * * *'
+    # Equal daytime schedule for 2 shared Render Free services (total <= 750h/mo):
+    # 08:00-18:50 Tashkent (UTC+5 => 03:00-13:50 UTC) -> awake 08:00-19:05 (~11.1h/day each, ~687h/mo combined).
+    - cron: '*/10 3-13 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -14,27 +14,49 @@ concurrency:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - name: Ping /health endpoint
+      - name: Ping Rivals 3D /health endpoint
         env:
           APP_URL: ${{ vars.APP_URL || 'https://coddycamp-rivals.onrender.com' }}
         run: |
           set -euo pipefail
           BASE_URL="${APP_URL%/}"
           HEALTH_URL="${BASE_URL}/health?source=github-cron"
-          echo "Pinging ${HEALTH_URL} ..."
-          HTTP_CODE=$(curl -sS -o /tmp/health.json -w "%{http_code}" \
+          echo "Pinging Rivals 3D: ${HEALTH_URL} ..."
+          HTTP_CODE=$(curl -sS -o /tmp/rivals-health.json -w "%{http_code}" \
             --connect-timeout 15 \
             --max-time 60 \
             --retry 2 \
             --retry-delay 5 \
             --retry-all-errors \
             "${HEALTH_URL}")
-          echo "HTTP ${HTTP_CODE}"
-          cat /tmp/health.json || true
+          echo "Rivals 3D HTTP ${HTTP_CODE}"
+          cat /tmp/rivals-health.json || true
           echo ""
           if [ "${HTTP_CODE}" -ne 200 ]; then
-            echo "::error::Health check failed with HTTP ${HTTP_CODE}"
+            echo "::error::Rivals 3D health check failed with HTTP ${HTTP_CODE}"
+            exit 1
+          fi
+
+      - name: Ping BilimKids (https://bilimkids.uz)
+        env:
+          BILIMKIDS_URL: ${{ vars.BILIMKIDS_URL || 'https://bilimkids.uz' }}
+        run: |
+          set -euo pipefail
+          TARGET_URL="${BILIMKIDS_URL}"
+          echo "Pinging BilimKids: ${TARGET_URL} ..."
+          HTTP_CODE=$(curl -sSL -o /dev/null -w "%{http_code}" \
+            -H "Cache-Control: no-cache" \
+            -H "User-Agent: rivals-3d-keepalive/1.0" \
+            --connect-timeout 15 \
+            --max-time 60 \
+            --retry 2 \
+            --retry-delay 5 \
+            --retry-all-errors \
+            "${TARGET_URL}")
+          echo "BilimKids HTTP ${HTTP_CODE}"
+          if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 400 ]; then
+            echo "::error::BilimKids health check failed with HTTP ${HTTP_CODE}"
             exit 1
           fi

@@ -23,7 +23,9 @@ services:
       - key: KEEP_ALIVE_START_HOUR
         value: "8"
       - key: KEEP_ALIVE_END_HOUR
-        value: "23"
+        value: "19"
+      - key: KEEP_ALIVE_EXTRA_URLS
+        value: "https://bilimkids.uz"
       - key: KEEP_ALIVE_URL
         sync: false
       - key: SESSION_SECRET

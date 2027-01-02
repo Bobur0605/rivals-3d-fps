@@ -4,7 +4,8 @@ const MAX_INTERVAL_MS = 14 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_TZ_OFFSET_HOURS = 5; // Asia/Tashkent (UTC+5, no DST)
 const DEFAULT_START_HOUR = 8; // 08:00 local
-const DEFAULT_END_HOUR = 23; // 23:00 local (sleeps 23:00-08:00 to preserve Render free hours)
+const DEFAULT_END_HOUR = 19; // 19:00 local (~11h/day per service => ~687h/mo total for 2 services <= 750h Render free limit)
+const DEFAULT_RENDER_EXTRA_URLS = 'https://bilimkids.uz';
 
 function parseHour(raw, fallback, allow24 = false) {
   if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
@@ -55,6 +56,13 @@ function isLocalUrl(rawUrl) {
   }
 }
 
+function parseExtraUrls(raw) {
+  return String(raw || '')
+    .split(',')
+    .map((item) => normalizeBaseUrl(item))
+    .filter((u) => Boolean(u) && !isLocalUrl(u));
+}
+
 function resolveIntervalMs() {
   const parsed = Number(process.env.KEEP_ALIVE_INTERVAL_MS);
   if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_INTERVAL_MS;
@@ -76,12 +84,14 @@ export class KeepAliveManager {
     this.endHour = parseHour(process.env.KEEP_ALIVE_END_HOUR, DEFAULT_END_HOUR, true);
     this.enabled = false;
     this.targetUrl = '';
+    this.extraUrls = [];
     this.startedAt = null;
     this.lastPingAt = null;
     this.lastStatus = null;
     this.lastError = null;
     this.okCount = 0;
     this.failCount = 0;
+    this.extraResults = {};
     this.quietLogged = false;
   }
 
@@ -123,7 +133,15 @@ export class KeepAliveManager {
   start() {
     this.stop();
     this.targetUrl = this.resolveTargetUrl();
-    if (!this.targetUrl) {
+    const disabled = /^(0|false|off|no)$/i.test(String(process.env.KEEP_ALIVE_ENABLED || '').trim());
+    const rawExtraUrls =
+      process.env.KEEP_ALIVE_EXTRA_URLS !== undefined
+        ? process.env.KEEP_ALIVE_EXTRA_URLS
+        : process.env.RENDER
+          ? DEFAULT_RENDER_EXTRA_URLS
+          : '';
+    this.extraUrls = disabled ? [] : parseExtraUrls(rawExtraUrls);
+    if (!this.targetUrl && this.extraUrls.length === 0) {
       this.enabled = false;
       console.log(
         '[RIVALS] Keep-alive self-ping: inactive (set RENDER_EXTERNAL_URL or KEEP_ALIVE_URL to enable)'
@@ -140,9 +158,28 @@ export class KeepAliveManager {
       this.timer.unref();
     }
 
+    const targetsDesc = [this.targetUrl, ...this.extraUrls].filter(Boolean).join(', ');
     console.log(
-      `[RIVALS] Keep-alive active: pinging ${this.targetUrl} every ${Math.round(this.intervalMs / 60000)}m (${this.getActiveWindowLabel()})`
+      `[RIVALS] Keep-alive active: pinging ${targetsDesc} every ${Math.round(this.intervalMs / 60000)}m (${this.getActiveWindowLabel()})`
     );
+  }
+
+  async fetchPingUrl(url) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    if (typeof timeoutId.unref === 'function') timeoutId.unref();
+    try {
+      return await fetch(url, {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'rivals-3d-keepalive/1.0',
+          'Cache-Control': 'no-cache',
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
   async pingNow(source = 'self') {
@@ -163,22 +200,10 @@ export class KeepAliveManager {
         await this.onDbHeartbeat().catch(() => {});
       }
 
-      if (!this.targetUrl) return;
-      const sep = this.targetUrl.includes('?') ? '&' : '?';
-      const pingUrl = `${this.targetUrl}${sep}source=${encodeURIComponent(source)}`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-      if (typeof timeoutId.unref === 'function') timeoutId.unref();
-
-      try {
-        const res = await fetch(pingUrl, {
-          method: 'GET',
-          headers: {
-            'User-Agent': 'rivals-3d-keepalive/1.0',
-            'Cache-Control': 'no-cache',
-          },
-          signal: controller.signal,
-        });
+      if (this.targetUrl) {
+        const sep = this.targetUrl.includes('?') ? '&' : '?';
+        const pingUrl = `${this.targetUrl}${sep}source=${encodeURIComponent(source)}`;
+        const res = await this.fetchPingUrl(pingUrl);
         this.lastPingAt = new Date().toISOString();
         this.lastStatus = res.status;
         if (res.ok) {
@@ -189,8 +214,6 @@ export class KeepAliveManager {
           this.lastError = `HTTP ${res.status}`;
           console.warn(`[RIVALS] Keep-alive ping returned HTTP ${res.status} (${Date.now() - started}ms)`);
         }
-      } finally {
-        clearTimeout(timeoutId);
       }
     } catch (err) {
       this.lastPingAt = new Date().toISOString();
@@ -198,6 +221,24 @@ export class KeepAliveManager {
       this.failCount += 1;
       this.lastError = err?.name === 'AbortError' ? 'timeout' : String(err?.message || err);
       console.warn(`[RIVALS] Keep-alive ping failed: ${this.lastError}`);
+    }
+
+    for (const extraUrl of this.extraUrls) {
+      try {
+        const res = await this.fetchPingUrl(extraUrl);
+        this.extraResults[extraUrl] = {
+          lastPingAt: new Date().toISOString(),
+          lastStatus: res.status,
+          ok: res.ok,
+        };
+      } catch (err) {
+        this.extraResults[extraUrl] = {
+          lastPingAt: new Date().toISOString(),
+          lastStatus: 0,
+          ok: false,
+          error: err?.name === 'AbortError' ? 'timeout' : String(err?.message || err),
+        };
+      }
     }
   }
 
@@ -219,6 +260,7 @@ export class KeepAliveManager {
       lastStatus: this.lastStatus,
       okCount: this.okCount,
       failCount: this.failCount,
+      ...(this.extraUrls.length > 0 ? { extraTargets: this.extraResults } : {}),
     };
   }
 }
