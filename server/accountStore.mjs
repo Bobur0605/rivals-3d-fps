@@ -23,6 +23,48 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function sanitizeDbError(err) {
+  if (!err) return null;
+  const code = err.code ? `[${err.code}] ` : '';
+  const msg = String(err.message || err)
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, '<redacted-uri>')
+    .slice(0, 180);
+  return `${code}${msg}`;
+}
+
+function buildPgPoolConfig(rawUrl) {
+  let connectionString = rawUrl;
+  let urlSslMode = '';
+  try {
+    const parsed = new URL(rawUrl);
+    urlSslMode = (parsed.searchParams.get('sslmode') || '').toLowerCase();
+    // pg@8.20+ treats ?sslmode=require in connectionString as verify-full and overrides the ssl option,
+    // which breaks TLS handshakes against Supabase Supavisor pooler certificates.
+    if (urlSslMode && urlSslMode !== 'verify-full') {
+      parsed.searchParams.delete('sslmode');
+    }
+    parsed.searchParams.delete('pgbouncer');
+    connectionString = parsed.toString();
+  } catch {
+    // Keep raw connection string as-is
+  }
+
+  const envSslMode = String(process.env.PGSSLMODE || '').toLowerCase();
+  const isLocal = /localhost|127\.0\.0\.1/i.test(connectionString);
+  let ssl;
+  if (envSslMode === 'disable' || urlSslMode === 'disable') {
+    ssl = false;
+  } else if (envSslMode === 'verify-full' || urlSslMode === 'verify-full') {
+    ssl = { rejectUnauthorized: true };
+  } else if (isLocal) {
+    ssl = false;
+  } else {
+    ssl = { rejectUnauthorized: false };
+  }
+
+  return { connectionString, ssl };
+}
+
 export function sanitizeDisplayName(raw, fallbackPrefix = 'Ghost') {
   const cleaned = String(raw || '')
     .replace(/[\u0000-\u001f\u007f<>]/g, '')
@@ -105,6 +147,8 @@ export class AccountStore {
     this.sessionSecret = resolveSessionSecret();
     this.lastPingAt = 0;
     this.lastPingResult = null;
+    this.dbConfigured = false;
+    this.lastInitError = null;
   }
 
   isPersistent() {
@@ -113,11 +157,14 @@ export class AccountStore {
 
   async init() {
     const dbUrl = String(process.env.DATABASE_URL || '').trim();
+    this.dbConfigured = Boolean(dbUrl);
+    this.lastInitError = null;
     const requirePostgres = /^(1|true|yes)$/i.test(String(process.env.REQUIRE_POSTGRES || '').trim());
 
     if (dbUrl) {
       const maxAttempts = 4;
       let lastErr = null;
+      const { connectionString, ssl } = buildPgPoolConfig(dbUrl);
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         let candidatePool = null;
@@ -125,16 +172,10 @@ export class AccountStore {
           const pgModule = await import('pg');
           const Pool = pgModule.Pool || pgModule.default?.Pool;
           if (!Pool) throw new Error('pg Pool export topilmadi');
-          const useSsl =
-            process.env.PGSSLMODE === 'disable'
-              ? false
-              : !/localhost|127\.0\.0\.1/i.test(dbUrl)
-                ? { rejectUnauthorized: false }
-                : false;
           const maxConnections = Math.max(2, Math.min(20, Number(process.env.PG_POOL_MAX) || 8));
           candidatePool = new Pool({
-            connectionString: dbUrl,
-            ssl: useSsl,
+            connectionString,
+            ssl,
             max: maxConnections,
             idleTimeoutMillis: 30_000,
             connectionTimeoutMillis: 10_000,
@@ -210,9 +251,10 @@ export class AccountStore {
       if (requirePostgres) {
         throw new Error(`PostgreSQL majburiy (REQUIRE_POSTGRES=true), lekin ulanib bo'lmadi: ${lastErr?.message}`);
       }
+      this.lastInitError = sanitizeDbError(lastErr);
       console.warn(
         '[RIVALS] PostgreSQL ulanmadi, vaqtincha JSON saqlashga o‘tilmoqda:',
-        lastErr?.message || 'noma’lum xato'
+        this.lastInitError || 'noma’lum xato'
       );
       this.pool = null;
     } else if (requirePostgres) {

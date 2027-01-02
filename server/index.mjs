@@ -258,8 +258,10 @@ const httpServer = http.createServer((req, res) => {
           wsClients: wss.clients.size,
           storage: accountStore.mode,
           persistent: accountStore.isPersistent(),
+          dbConfigured: accountStore.dbConfigured,
           dbOk: dbHealth.ok,
           dbLatencyMs: dbHealth.latencyMs,
+          ...(accountStore.lastInitError ? { dbInitError: accountStore.lastInitError } : {}),
           keepAlive: keepAlive.getStatus(),
         });
       })
