@@ -4468,6 +4468,7 @@ export class RivalsGame {
     this.clearRespawnCurtain();
     this.player.clearInputs();
     this.weapons.clearInput();
+    this.player.resetCameraFov();
     this.weapons.clearGrenades();
     this.weapons.setViewVisible(false);
     this.effects.clear();
@@ -4800,6 +4801,7 @@ export class RivalsGame {
     this.clearRespawnCurtain();
     this.player.clearInputs();
     this.weapons.clearInput();
+    this.player.resetCameraFov();
     this.weapons.clearGrenades();
     this.weapons.setViewVisible(false);
     this.effects.clear();
@@ -5702,6 +5704,7 @@ export class RivalsGame {
     this.clearRespawnCurtain();
     this.player.clearInputs();
     this.weapons.clearInput();
+    this.player.resetCameraFov();
     this.touch.setVisible(false);
     document.body.classList.remove('touch-active');
     this.refs.pauseBtn.classList.add('hidden');
@@ -5861,7 +5864,7 @@ export class RivalsGame {
 
     if (this.phase === 'menu') {
       // PUBG Mobile-style 3D showcase: hero operator + squad lineup standing on glowing pedestal
-      this.lobbyStage.updateCameraAndAnim(this.camera, this.elapsed);
+      this.lobbyStage.updateCameraAndAnim(this.camera, this.elapsed, this.player.baseFov);
       if (this.gameMode === 'bot') {
         this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);
       }
@@ -6380,17 +6383,19 @@ export class RivalsGame {
   }
 
   private updatePingHud(dt: number): void {
-    let ms: number | null = null;
+    let rawMs: number | null = null;
     if (this.net.connected) {
-      ms = this.net.pingMs > 0 ? this.net.pingMs : this.httpPingMs;
+      rawMs = this.net.pingMs > 0 ? this.net.pingMs : this.httpPingMs;
     } else {
       this.httpPingTimer -= dt;
       if (this.httpPingTimer <= 0) {
         this.httpPingTimer = 2.5;
         this.probeHttpPing();
       }
-      ms = this.httpPingMs;
+      rawMs = this.httpPingMs;
     }
+
+    const ms = rawMs !== null ? Math.max(1, Math.round(rawMs / 2)) : null;
 
     const nextText = ms !== null ? `${ms} ms` : '-- ms';
     const nextTier: '' | 'good' | 'warn' | 'bad' =

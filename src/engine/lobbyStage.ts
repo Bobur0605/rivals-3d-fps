@@ -1248,8 +1248,16 @@ export class LobbyStage {
     this.dragging = false;
   }
 
-  public updateCameraAndAnim(camera: THREE.PerspectiveCamera, elapsed: number): void {
+  public updateCameraAndAnim(
+    camera: THREE.PerspectiveCamera,
+    elapsed: number,
+    baseFov = 75
+  ): void {
     this.group.visible = true;
+    if (Math.abs(camera.fov - baseFov) > 0.05) {
+      camera.fov = baseFov;
+      camera.updateProjectionMatrix();
+    }
     this.spinGroup.rotation.y = this.userYaw + Math.sin(elapsed * 0.35) * 0.05;
     this.outerRing.rotation.z = elapsed * 0.16;
     this.innerRing.rotation.z = -elapsed * 0.28;

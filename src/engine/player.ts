@@ -270,6 +270,17 @@ export class PlayerController {
     this.fovOverride = fov;
   }
 
+  public resetCameraFov(): void {
+    this.fovOverride = null;
+    this.sensScale = 1.0;
+    this.cameraRoll = 0;
+    this.shakeIntensity = 0;
+    if (Math.abs(this.camera.fov - this.baseFov) > 0.01) {
+      this.camera.fov = this.baseFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   public setSpeedMultiplier(mult: number): void {
     this.speedMult = mult;
   }
