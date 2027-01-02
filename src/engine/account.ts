@@ -46,6 +46,39 @@ export interface AuthConfig {
   persistent?: boolean;
 }
 
+export interface FriendEntry {
+  id: string;
+  name: string;
+  level: number;
+  provider: AccountProvider;
+  avatarUrl: string | null;
+  friendshipId: string;
+  updatedAt: string;
+  online: boolean;
+  inRoom: boolean;
+  roomCode: string | null;
+  roomPhase: string | null;
+}
+
+export interface PlayerSearchResult {
+  id: string;
+  name: string;
+  level: number;
+  provider: AccountProvider;
+  avatarUrl: string | null;
+  relation: 'none' | 'friends' | 'incoming' | 'outgoing';
+  online: boolean;
+  inRoom: boolean;
+  roomCode: string | null;
+  roomPhase: string | null;
+}
+
+export interface FriendsOverview {
+  friends: FriendEntry[];
+  incoming: FriendEntry[];
+  outgoing: FriendEntry[];
+}
+
 interface GoogleCredentialResponse {
   credential?: string;
 }
@@ -646,5 +679,98 @@ export class AccountManager {
       // Ignore GIS error
     }
     this.setSession(null, null);
+  }
+
+  public async fetchFriends(): Promise<FriendsOverview> {
+    if (!this.token) {
+      return { friends: [], incoming: [], outgoing: [] };
+    }
+    const res = await fetchWithRetry(
+      '/api/friends',
+      {
+        headers: { Authorization: `Bearer ${this.token}` },
+        cache: 'no-store',
+      },
+      1,
+      1000
+    );
+    const data = (await res.json().catch(() => ({}))) as Partial<FriendsOverview> & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || "Do'stlar ro'yxatini yuklab bo'lmadi");
+    }
+    return {
+      friends: Array.isArray(data.friends) ? data.friends : [],
+      incoming: Array.isArray(data.incoming) ? data.incoming : [],
+      outgoing: Array.isArray(data.outgoing) ? data.outgoing : [],
+    };
+  }
+
+  public async searchPlayers(query: string): Promise<PlayerSearchResult[]> {
+    if (!this.token) return [];
+    const res = await fetch(`/api/friends/search?q=${encodeURIComponent(query)}`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+      cache: 'no-store',
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      players?: PlayerSearchResult[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || "Qidirishda xatolik yuz berdi");
+    }
+    return Array.isArray(data.players) ? data.players : [];
+  }
+
+  public async sendFriendRequest(targetId: string): Promise<{ status: string; autoAccepted?: boolean }> {
+    if (!this.token) throw new Error('Avval akkauntga kiring');
+    const res = await fetch('/api/friends/request', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.token}`,
+      },
+      body: JSON.stringify({ targetId }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      status?: string;
+      autoAccepted?: boolean;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || "So'rov yuborib bo'lmadi");
+    }
+    return { status: data.status || 'pending', autoAccepted: Boolean(data.autoAccepted) };
+  }
+
+  public async respondFriendRequest(requesterId: string, accept: boolean): Promise<void> {
+    if (!this.token) throw new Error('Avval akkauntga kiring');
+    const res = await fetch('/api/friends/respond', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.token}`,
+      },
+      body: JSON.stringify({ requesterId, accept }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || "So'rovga javob berib bo'lmadi");
+    }
+  }
+
+  public async removeFriend(targetId: string): Promise<void> {
+    if (!this.token) throw new Error('Avval akkauntga kiring');
+    const res = await fetch('/api/friends/remove', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.token}`,
+      },
+      body: JSON.stringify({ targetId }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || "Do'stni o'chirib bo'lmadi");
+    }
   }
 }

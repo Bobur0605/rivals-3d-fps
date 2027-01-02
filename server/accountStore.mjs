@@ -136,12 +136,29 @@ export function serializeAccount(record) {
   };
 }
 
+export function toPublicProfile(record) {
+  if (!record) return null;
+  const lvl = computeLevelState(record.totalXp);
+  return {
+    id: record.id,
+    name: record.name,
+    level: lvl.level,
+    provider: record.provider === 'google' ? 'google' : 'ghost',
+    avatarUrl: record.avatarUrl || null,
+  };
+}
+
+function pairKey(a, b) {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
 export class AccountStore {
   constructor() {
     this.mode = 'json';
     this.pool = null;
     this.accounts = new Map();
     this.googleIndex = new Map();
+    this.friendships = new Map();
     this.lastBotRewardAt = new Map();
     this.paths = resolveDataPaths();
     this.sessionSecret = resolveSessionSecret();
@@ -225,6 +242,29 @@ export class AccountStore {
           // Enable RLS so if hosted on Supabase (public schema), anon/Data API cannot read/write accounts directly.
           await candidatePool.query('ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;');
 
+          await candidatePool.query(`
+            CREATE TABLE IF NOT EXISTS friendships (
+              id TEXT PRIMARY KEY,
+              requester_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+              addressee_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+              status TEXT NOT NULL DEFAULT 'pending',
+              created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              CONSTRAINT friendships_no_self CHECK (requester_id <> addressee_id),
+              CONSTRAINT friendships_valid_status CHECK (status IN ('pending', 'accepted'))
+            );
+          `);
+          await candidatePool.query(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_friendships_pair ON friendships (LEAST(requester_id, addressee_id), GREATEST(requester_id, addressee_id));'
+          );
+          await candidatePool.query(
+            'CREATE INDEX IF NOT EXISTS idx_friendships_requester ON friendships (requester_id);'
+          );
+          await candidatePool.query(
+            'CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON friendships (addressee_id);'
+          );
+          await candidatePool.query('ALTER TABLE friendships ENABLE ROW LEVEL SECURITY;');
+
           this.pool = candidatePool;
           this.mode = 'postgres';
           this.lastPingAt = Date.now();
@@ -275,6 +315,12 @@ export class AccountStore {
           if (acc && acc.id) {
             this.accounts.set(acc.id, acc);
             if (acc.googleSub) this.googleIndex.set(acc.googleSub, acc.id);
+          }
+        }
+        const fList = Array.isArray(parsed.friendships) ? parsed.friendships : [];
+        for (const f of fList) {
+          if (f && f.requesterId && f.addresseeId && f.requesterId !== f.addresseeId) {
+            this.friendships.set(pairKey(f.requesterId, f.addresseeId), f);
           }
         }
       } catch (err) {
@@ -355,7 +401,14 @@ export class AccountStore {
     const { dataDir, accountsFile } = this.paths;
     fs.mkdirSync(dataDir, { recursive: true });
     const tmpFile = `${accountsFile}.tmp`;
-    const payload = JSON.stringify({ accounts: Array.from(this.accounts.values()) }, null, 2);
+    const payload = JSON.stringify(
+      {
+        accounts: Array.from(this.accounts.values()),
+        friendships: Array.from(this.friendships.values()),
+      },
+      null,
+      2
+    );
     fs.writeFileSync(tmpFile, payload, 'utf8');
     fs.renameSync(tmpFile, accountsFile);
   }
@@ -738,5 +791,301 @@ export class AccountStore {
         leveledUp: serialized.level > before.level,
       },
     };
+  }
+
+  async getFriendshipPair(aId, bId) {
+    if (!aId || !bId || aId === bId) return null;
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query(
+        `SELECT id, requester_id, addressee_id, status, created_at, updated_at
+         FROM friendships
+         WHERE (requester_id = $1 AND addressee_id = $2)
+            OR (requester_id = $2 AND addressee_id = $1)
+         LIMIT 1`,
+        [aId, bId]
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        id: row.id,
+        requesterId: row.requester_id,
+        addresseeId: row.addressee_id,
+        status: row.status,
+        createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+        updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
+      };
+    }
+    return this.friendships.get(pairKey(aId, bId)) || null;
+  }
+
+  async areFriends(aId, bId) {
+    const pair = await this.getFriendshipPair(aId, bId);
+    return Boolean(pair && pair.status === 'accepted');
+  }
+
+  async getFriendsOverview(accountId) {
+    const friends = [];
+    const incoming = [];
+    const outgoing = [];
+
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query(
+        `SELECT f.id AS friendship_id, f.requester_id, f.addressee_id, f.status, f.updated_at AS f_updated_at,
+                a.id, a.provider, a.avatar_url, a.name, a.total_xp
+         FROM friendships f
+         JOIN accounts a ON a.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
+         WHERE f.requester_id = $1 OR f.addressee_id = $1
+         ORDER BY f.updated_at DESC`,
+        [accountId]
+      );
+      for (const row of res.rows) {
+        const profile = toPublicProfile({
+          id: row.id,
+          provider: row.provider,
+          avatarUrl: row.avatar_url,
+          name: row.name,
+          totalXp: Number(row.total_xp) || 0,
+        });
+        const entry = {
+          ...profile,
+          friendshipId: row.friendship_id,
+          updatedAt:
+            row.f_updated_at instanceof Date ? row.f_updated_at.toISOString() : String(row.f_updated_at),
+        };
+        if (row.status === 'accepted') {
+          friends.push(entry);
+        } else if (row.addressee_id === accountId) {
+          incoming.push(entry);
+        } else {
+          outgoing.push(entry);
+        }
+      }
+      return { friends, incoming, outgoing };
+    }
+
+    for (const f of this.friendships.values()) {
+      if (f.requesterId !== accountId && f.addresseeId !== accountId) continue;
+      const otherId = f.requesterId === accountId ? f.addresseeId : f.requesterId;
+      const otherAcc = this.accounts.get(otherId);
+      if (!otherAcc) continue;
+      const entry = {
+        ...toPublicProfile(otherAcc),
+        friendshipId: f.id,
+        updatedAt: f.updatedAt,
+      };
+      if (f.status === 'accepted') {
+        friends.push(entry);
+      } else if (f.addresseeId === accountId) {
+        incoming.push(entry);
+      } else {
+        outgoing.push(entry);
+      }
+    }
+    const byRecent = (a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    friends.sort(byRecent);
+    incoming.sort(byRecent);
+    outgoing.sort(byRecent);
+    return { friends, incoming, outgoing };
+  }
+
+  async searchPlayers(rawQuery, currentAccountId, limit = 15) {
+    const q = String(rawQuery || '').trim();
+    const safeLimit = Math.max(1, Math.min(25, Number(limit) || 15));
+    const overview = await this.getFriendsOverview(currentAccountId);
+    const relationMap = new Map();
+    for (const f of overview.friends) relationMap.set(f.id, 'friends');
+    for (const f of overview.incoming) relationMap.set(f.id, 'incoming');
+    for (const f of overview.outgoing) relationMap.set(f.id, 'outgoing');
+
+    let records = [];
+    if (this.mode === 'postgres') {
+      if (q.length === 0) {
+        const res = await this.pool.query(
+          `SELECT id, provider, avatar_url, name, total_xp
+           FROM accounts
+           WHERE id <> $1
+           ORDER BY updated_at DESC
+           LIMIT $2`,
+          [currentAccountId, safeLimit]
+        );
+        records = res.rows.map((r) => ({
+          id: r.id,
+          provider: r.provider,
+          avatarUrl: r.avatar_url,
+          name: r.name,
+          totalXp: Number(r.total_xp) || 0,
+        }));
+      } else {
+        const escaped = q.replace(/[%_\\]/g, '\\$&');
+        const res = await this.pool.query(
+          `SELECT id, provider, avatar_url, name, total_xp
+           FROM accounts
+           WHERE id <> $1
+             AND (name ILIKE $2 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\')
+           ORDER BY (LOWER(name) = LOWER($3)) DESC, updated_at DESC
+           LIMIT $4`,
+          [currentAccountId, `%${escaped}%`, q, safeLimit]
+        );
+        records = res.rows.map((r) => ({
+          id: r.id,
+          provider: r.provider,
+          avatarUrl: r.avatar_url,
+          name: r.name,
+          totalXp: Number(r.total_xp) || 0,
+        }));
+      }
+    } else {
+      const needle = q.toLowerCase();
+      records = Array.from(this.accounts.values())
+        .filter((acc) => {
+          if (acc.id === currentAccountId) return false;
+          if (!needle) return true;
+          return (
+            String(acc.name || '').toLowerCase().includes(needle) ||
+            String(acc.id || '').toLowerCase().includes(needle)
+          );
+        })
+        .sort((a, b) => {
+          if (needle) {
+            const aExact = String(a.name || '').toLowerCase() === needle ? 1 : 0;
+            const bExact = String(b.name || '').toLowerCase() === needle ? 1 : 0;
+            if (aExact !== bExact) return bExact - aExact;
+          }
+          return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+        })
+        .slice(0, safeLimit);
+    }
+
+    return records.map((rec) => ({
+      ...toPublicProfile(rec),
+      relation: relationMap.get(rec.id) || 'none',
+    }));
+  }
+
+  async sendFriendRequest(requesterId, targetId) {
+    if (!targetId || typeof targetId !== 'string') {
+      throw Object.assign(new Error("O'yinchi ID topilmadi"), { statusCode: 400 });
+    }
+    if (requesterId === targetId) {
+      throw Object.assign(new Error("O'zingizga do'stlik so'rovi yubora olmaysiz"), { statusCode: 400 });
+    }
+    const [requester, target] = await Promise.all([
+      this.getById(requesterId),
+      this.getById(targetId),
+    ]);
+    if (!requester || !target) {
+      throw Object.assign(new Error("O'yinchi topilmadi"), { statusCode: 404 });
+    }
+
+    const existing = await this.getFriendshipPair(requesterId, targetId);
+    const now = new Date().toISOString();
+
+    if (existing) {
+      if (existing.status === 'accepted') {
+        return {
+          status: 'accepted',
+          alreadyFriends: true,
+          requester: toPublicProfile(requester),
+          target: toPublicProfile(target),
+        };
+      }
+      // If the other player already sent us a request, auto-accept!
+      if (existing.requesterId === targetId && existing.addresseeId === requesterId) {
+        if (this.mode === 'postgres') {
+          await this.pool.query(
+            `UPDATE friendships SET status = 'accepted', updated_at = $1 WHERE id = $2`,
+            [now, existing.id]
+          );
+        } else {
+          existing.status = 'accepted';
+          existing.updatedAt = now;
+          this.friendships.set(pairKey(requesterId, targetId), existing);
+          this.saveJson();
+        }
+        return {
+          status: 'accepted',
+          autoAccepted: true,
+          requester: toPublicProfile(requester),
+          target: toPublicProfile(target),
+        };
+      }
+      return {
+        status: 'pending',
+        alreadyPending: true,
+        requester: toPublicProfile(requester),
+        target: toPublicProfile(target),
+      };
+    }
+
+    const record = {
+      id: `fr_${crypto.randomUUID().replace(/-/g, '')}`,
+      requesterId,
+      addresseeId: targetId,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (this.mode === 'postgres') {
+      await this.pool.query(
+        `INSERT INTO friendships (id, requester_id, addressee_id, status, created_at, updated_at)
+         VALUES ($1, $2, $3, 'pending', $4, $5)`,
+        [record.id, record.requesterId, record.addresseeId, record.createdAt, record.updatedAt]
+      );
+    } else {
+      this.friendships.set(pairKey(requesterId, targetId), record);
+      this.saveJson();
+    }
+
+    return {
+      status: 'pending',
+      requester: toPublicProfile(requester),
+      target: toPublicProfile(target),
+    };
+  }
+
+  async respondFriendRequest(accountId, requesterId, accept) {
+    const existing = await this.getFriendshipPair(accountId, requesterId);
+    if (!existing) {
+      throw Object.assign(new Error("Do'stlik so'rovi topilmadi"), { statusCode: 404 });
+    }
+
+    if (accept) {
+      if (existing.addresseeId !== accountId) {
+        throw Object.assign(new Error("Faqat qabul qiluvchi tasdiqlay oladi"), { statusCode: 403 });
+      }
+      const now = new Date().toISOString();
+      if (this.mode === 'postgres') {
+        await this.pool.query(
+          `UPDATE friendships SET status = 'accepted', updated_at = $1 WHERE id = $2`,
+          [now, existing.id]
+        );
+      } else {
+        existing.status = 'accepted';
+        existing.updatedAt = now;
+        this.friendships.set(pairKey(accountId, requesterId), existing);
+        this.saveJson();
+      }
+      return { status: 'accepted', otherId: requesterId };
+    }
+
+    await this.removeFriendship(accountId, requesterId);
+    return { status: 'declined', otherId: requesterId };
+  }
+
+  async removeFriendship(accountId, otherId) {
+    if (!accountId || !otherId) return { removed: false };
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query(
+        `DELETE FROM friendships
+         WHERE (requester_id = $1 AND addressee_id = $2)
+            OR (requester_id = $2 AND addressee_id = $1)`,
+        [accountId, otherId]
+      );
+      return { removed: (res.rowCount || 0) > 0 };
+    }
+    const existed = this.friendships.delete(pairKey(accountId, otherId));
+    if (existed) this.saveJson();
+    return { removed: existed };
   }
 }

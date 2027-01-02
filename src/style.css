@@ -1189,7 +1189,7 @@ kbd {
 /* Primary Menu Navigation Tabs */
 .menu-nav {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 6px;
   background: rgba(2, 6, 23, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -2943,7 +2943,7 @@ body.pubg-lobby .panel.drawer-open .ctrl-item kbd {
     width: calc(100vw - 24px);
     max-width: calc(100vw - 24px);
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     gap: 3px;
     padding: 3px;
   }
@@ -5357,4 +5357,418 @@ dialog.acc-dialog::backdrop {
   .prof-footer-actions {
     grid-template-columns: 1fr;
   }
+}
+
+/* ============================================================
+   FRIENDS MODAL, LOBBY INVITES & MULTIPLAYER TEAM BOT CONTROLS
+   ============================================================ */
+.menu-tab-friends {
+  position: relative;
+}
+
+.friends-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.72);
+}
+
+.mp-invite-btn {
+  background: rgba(0, 229, 255, 0.16) !important;
+  border-color: rgba(0, 229, 255, 0.55) !important;
+  color: #67e8f9 !important;
+}
+
+.mp-bot-panel {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(7, 13, 28, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.mp-bot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mp-bot-title {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fde047;
+}
+
+.mp-bot-diff-toggle {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.mp-bdiff-btn {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.8);
+  color: rgba(226, 232, 240, 0.75);
+  font-size: 9px;
+  font-weight: 800;
+  padding: 3px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.mp-bdiff-btn.active {
+  background: rgba(255, 179, 0, 0.22);
+  border-color: rgba(255, 179, 0, 0.75);
+  color: #fde047;
+}
+
+.mp-bot-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mp-bot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.65);
+  border-left: 3px solid transparent;
+}
+
+.mp-bot-row.blue {
+  border-left-color: #38bdf8;
+}
+
+.mp-bot-row.red {
+  border-left-color: #f43f5e;
+}
+
+.mp-bot-team-lbl {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+
+.mp-bot-row.blue .mp-bot-team-lbl {
+  color: #7dd3fc;
+}
+
+.mp-bot-row.red .mp-bot-team-lbl {
+  color: #fda4af;
+}
+
+.mp-bot-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mp-bot-count {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.mp-step-btn {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.mp-step-btn.add {
+  background: rgba(0, 229, 255, 0.16);
+  border-color: rgba(0, 229, 255, 0.5);
+  color: #67e8f9;
+}
+
+.mp-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.mp-slot-bot-tag {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin-left: 5px;
+  background: rgba(255, 179, 0, 0.22);
+  border: 1px solid rgba(255, 179, 0, 0.55);
+  color: #fde047;
+  vertical-align: middle;
+}
+
+/* Floating Invite Toast */
+.invite-toast {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 14px;
+  min-width: min(92vw, 360px);
+  max-width: min(94vw, 480px);
+  border-radius: 12px;
+  background: rgba(8, 15, 30, 0.96);
+  border: 1px solid rgba(0, 229, 255, 0.6);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 0 22px rgba(0, 229, 255, 0.22);
+  backdrop-filter: blur(12px);
+}
+
+.invite-toast-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.invite-toast-kicker {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #22d3ee;
+}
+
+.invite-toast-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.invite-toast-sub {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.invite-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Friends Modal Content */
+.friends-dialog .acc-dialog-card {
+  max-width: 520px;
+}
+
+.friends-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  background: rgba(2, 6, 23, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 4px;
+}
+
+.f-tab {
+  border: none;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.72);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 8px 6px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.f-tab.active {
+  background: linear-gradient(135deg, rgba(0, 229, 255, 0.24), rgba(14, 165, 233, 0.28));
+  color: #f8fafc;
+  box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.45);
+}
+
+.f-tab-count {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+}
+
+.f-tab-count.hot {
+  background: #ef4444;
+  color: #fff;
+}
+
+.f-pane {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.f-pane.active {
+  display: flex;
+}
+
+.f-section-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: #94a3b8;
+  margin-top: 4px;
+}
+
+.f-search-row {
+  display: flex;
+  gap: 8px;
+}
+
+.f-search-row .mp-input {
+  flex: 1;
+}
+
+.f-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 270px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.f-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.f-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.f-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #0ea5e9, #1d4ed8);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.f-presence-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #64748b;
+  border: 2px solid #0b1220;
+}
+
+.f-presence-dot.online {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+}
+
+.f-presence-dot.in-room {
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.8);
+}
+
+.f-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.f-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-sub {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.f-sub.online {
+  color: #4ade80;
+}
+
+.f-sub.in-room {
+  color: #fbbf24;
+}
+
+.f-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.f-my-id-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.f-my-id-text strong {
+  color: #e2e8f0;
 }

@@ -1,6 +1,6 @@
 import type { MatchReward, PlayerAccount } from './account';
 import type { MapId } from './types';
-import type { WeaponId } from './weapons/config';
+import type { Difficulty, WeaponId } from './weapons/config';
 
 export type RoomPhase = 'waiting' | 'countdown' | 'playing' | 'round_end' | 'match_end';
 
@@ -9,6 +9,7 @@ export interface RoomSummary {
   hostName: string;
   mapId: MapId;
   playerCount: number;
+  botCount?: number;
   maxPlayers: number;
   locked: boolean;
   phase: RoomPhase;
@@ -21,10 +22,23 @@ export interface RoomPlayerInfo {
   score: number;
   deaths?: number;
   level?: number;
-  provider?: 'ghost' | 'google';
+  provider?: 'ghost' | 'google' | 'bot';
+  accountId?: string | null;
+  isBot?: boolean;
   alive: boolean;
   hp: number;
   rematchReady: boolean;
+}
+
+export interface LobbyInviteMsg {
+  roomCode: string;
+  mapId: MapId;
+  hostName: string;
+  hostAccountId: string;
+  hostLevel: number;
+  locked: boolean;
+  playerCount: number;
+  maxPlayers: number;
 }
 
 export type ServerMsg =
@@ -36,6 +50,7 @@ export type ServerMsg =
       hostSlot: number;
       name: string;
       mapId: MapId;
+      botDifficulty?: Difficulty;
       locked: boolean;
       maxPlayers: number;
       targetRounds: number;
@@ -49,6 +64,7 @@ export type ServerMsg =
       code: string;
       hostSlot: number;
       mapId: MapId;
+      botDifficulty?: Difficulty;
       locked: boolean;
       maxPlayers: number;
       targetRounds: number;
@@ -68,6 +84,7 @@ export type ServerMsg =
       players: RoomPlayerInfo[];
       countdownMs: number;
       mapId: MapId;
+      botDifficulty?: Difficulty;
     }
   | { type: 'fight' }
   | {
@@ -134,11 +151,20 @@ export type ServerMsg =
   | { type: 'auth_ok'; account: PlayerAccount }
   | { type: 'auth_error' }
   | { type: 'match_reward'; reward: MatchReward; account: PlayerAccount }
+  | {
+      type: 'friend_update';
+      reason: string;
+      from?: { id: string; name: string; level: number; provider: string; avatarUrl: string | null };
+    }
+  | ({ type: 'lobby_invite' } & LobbyInviteMsg)
+  | { type: 'invite_sent'; targetAccountId: string; roomCode: string }
+  | { type: 'invite_declined'; fromName: string; roomCode: string }
   | { type: 'error'; message: string; code?: string; roomCode?: string }
   | { type: 'pong'; t: number };
 
 export class NetClient {
   private ws: WebSocket | null = null;
+  private connectPromise: Promise<void> | null = null;
   private pingTimer = 0;
   public connected = false;
   public pingMs = 0;
@@ -161,17 +187,21 @@ export class NetClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       return Promise.resolve();
     }
+    if (this.connectPromise) {
+      return this.connectPromise;
+    }
     this.disconnect();
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${window.location.host}/ws`;
 
-    return new Promise((resolve, reject) => {
+    this.connectPromise = new Promise((resolve, reject) => {
       const ws = new WebSocket(url);
       this.ws = ws;
 
       const failTimeout = window.setTimeout(() => {
         if (ws.readyState !== WebSocket.OPEN) {
+          this.connectPromise = null;
           ws.close();
           reject(new Error('Serverga ulanib bo‘lmadi'));
         }
@@ -179,6 +209,7 @@ export class NetClient {
 
       ws.onopen = () => {
         window.clearTimeout(failTimeout);
+        this.connectPromise = null;
         this.connected = true;
         if (this.authToken) {
           this.send({ type: 'auth', token: this.authToken });
@@ -211,6 +242,7 @@ export class NetClient {
 
       ws.onclose = () => {
         window.clearTimeout(failTimeout);
+        this.connectPromise = null;
         this.stopPing();
         this.connected = false;
         this.pingMs = 0;
@@ -220,9 +252,12 @@ export class NetClient {
 
       ws.onerror = () => {
         window.clearTimeout(failTimeout);
+        this.connectPromise = null;
         reject(new Error('WebSocket server ishlamayapti'));
       };
     });
+
+    return this.connectPromise;
   }
 
   private startPing(): void {
@@ -249,6 +284,7 @@ export class NetClient {
 
   public disconnect(): void {
     this.stopPing();
+    this.connectPromise = null;
     if (this.ws) {
       this.ws.onclose = null;
       this.ws.close();

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { AccountStore, serializeAccount } from './accountStore.mjs';
+import { AccountStore, serializeAccount, toPublicProfile } from './accountStore.mjs';
 import { verifyGoogleIdToken } from './googleAuth.mjs';
 import { KeepAliveManager } from './keepAlive.mjs';
 import {
@@ -65,12 +65,85 @@ const MAX_PER_TEAM = 3;
 const MAX_PLAYERS = 6;
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const VALID_MAPS = ['arena', 'docks', 'crossroads', 'big_arena', 'sky_citadel', 'neon_bazaar'];
+const VALID_BOT_DIFFS = ['easy', 'medium', 'hard'];
+const BOT_CALLSIGNS = ['ALPHA', 'VIPER', 'NOVA', 'REX', 'ECHO', 'TITAN'];
 const cleanMapId = (id) => (VALID_MAPS.includes(id) ? id : 'arena');
+const cleanBotDiff = (d) => (VALID_BOT_DIFFS.includes(d) ? d : 'medium');
+const botLevelForDiff = (d) => (d === 'hard' ? 12 : d === 'medium' ? 6 : 2);
 const cleanPassword = (raw) =>
   String(raw || '')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 4);
+
+/** @type {Map<string, Set<import('ws').WebSocket>>} */
+const onlineSocketsByAccount = new Map();
+
+function registerAccountSocket(ws, accountId) {
+  if (ws.accountId && ws.accountId !== accountId) {
+    unregisterAccountSocket(ws);
+  }
+  if (!accountId) return;
+  let set = onlineSocketsByAccount.get(accountId);
+  if (!set) {
+    set = new Set();
+    onlineSocketsByAccount.set(accountId, set);
+  }
+  set.add(ws);
+}
+
+function unregisterAccountSocket(ws) {
+  const prevId = ws.accountId;
+  if (!prevId) return;
+  const set = onlineSocketsByAccount.get(prevId);
+  if (set) {
+    set.delete(ws);
+    if (set.size === 0) onlineSocketsByAccount.delete(prevId);
+  }
+}
+
+function sendToAccount(accountId, payload) {
+  const set = onlineSocketsByAccount.get(accountId);
+  if (!set || set.size === 0) return false;
+  let sent = false;
+  for (const client of set) {
+    if (client.readyState === 1) {
+      send(client, payload);
+      sent = true;
+    }
+  }
+  return sent;
+}
+
+function getAccountPresence(accountId) {
+  const set = onlineSocketsByAccount.get(accountId);
+  if (!set || set.size === 0) {
+    return { online: false, inRoom: false, roomCode: null, roomPhase: null };
+  }
+  let online = false;
+  let roomCode = null;
+  let roomPhase = null;
+  for (const client of set) {
+    if (client.readyState !== 1) continue;
+    online = true;
+    if (client.roomCode) {
+      const r = rooms.get(client.roomCode);
+      if (r) {
+        roomCode = r.code;
+        roomPhase = r.phase;
+        break;
+      }
+    }
+  }
+  return { online, inRoom: Boolean(roomCode), roomCode, roomPhase };
+}
+
+function enrichWithPresence(list) {
+  return list.map((item) => ({
+    ...item,
+    ...getAccountPresence(item.id),
+  }));
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -254,6 +327,105 @@ async function handleApiRequest(req, res, rawUrl) {
       return;
     }
 
+    if (method === 'GET' && rawUrl === '/api/friends') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Avval akkauntga kiring' });
+        return;
+      }
+      const overview = await accountStore.getFriendsOverview(record.id);
+      sendJson(res, 200, {
+        friends: enrichWithPresence(overview.friends),
+        incoming: enrichWithPresence(overview.incoming),
+        outgoing: enrichWithPresence(overview.outgoing),
+      });
+      return;
+    }
+
+    if (method === 'GET' && rawUrl === '/api/friends/search') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Avval akkauntga kiring' });
+        return;
+      }
+      const parsedUrl = new URL(req.url || rawUrl, 'http://localhost');
+      const q = parsedUrl.searchParams.get('q') || '';
+      const results = await accountStore.searchPlayers(q, record.id, 15);
+      sendJson(res, 200, { players: enrichWithPresence(results) });
+      return;
+    }
+
+    if (method === 'POST' && rawUrl === '/api/friends/request') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Avval akkauntga kiring' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const targetId = typeof body?.targetId === 'string' ? body.targetId.trim() : '';
+      const result = await accountStore.sendFriendRequest(record.id, targetId);
+      if (!result.alreadyFriends && !result.alreadyPending) {
+        sendToAccount(targetId, {
+          type: 'friend_update',
+          reason: result.status === 'accepted' ? 'accepted' : 'request_received',
+          from: result.requester,
+        });
+        if (result.autoAccepted) {
+          sendToAccount(record.id, {
+            type: 'friend_update',
+            reason: 'accepted',
+            from: result.target,
+          });
+        }
+      }
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (method === 'POST' && rawUrl === '/api/friends/respond') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Avval akkauntga kiring' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const requesterId = typeof body?.requesterId === 'string' ? body.requesterId.trim() : '';
+      const accept = Boolean(body?.accept);
+      const result = await accountStore.respondFriendRequest(record.id, requesterId, accept);
+      sendToAccount(requesterId, {
+        type: 'friend_update',
+        reason: result.status,
+        from: toPublicProfile(record),
+      });
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (method === 'POST' && rawUrl === '/api/friends/remove') {
+      const token = extractBearerToken(req);
+      const record = await accountStore.getByToken(token);
+      if (!record) {
+        sendJson(res, 401, { error: 'Avval akkauntga kiring' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const targetId = typeof body?.targetId === 'string' ? body.targetId.trim() : '';
+      const result = await accountStore.removeFriendship(record.id, targetId);
+      if (result.removed) {
+        sendToAccount(targetId, {
+          type: 'friend_update',
+          reason: 'removed',
+          from: toPublicProfile(record),
+        });
+      }
+      sendJson(res, 200, result);
+      return;
+    }
+
     sendJson(res, 404, { error: 'API endpoint topilmadi' });
   } catch (err) {
     const code = Number(err?.statusCode) || 500;
@@ -429,6 +601,10 @@ function activePlayers(room) {
   return room.players.filter(Boolean);
 }
 
+function humanPlayers(room) {
+  return activePlayers(room).filter((p) => !p.isBot);
+}
+
 function serializePlayers(room) {
   return activePlayers(room).map((p) => ({
     slot: p.slot,
@@ -438,6 +614,8 @@ function serializePlayers(room) {
     deaths: p.deaths || 0,
     level: p.level || 1,
     provider: p.provider || 'ghost',
+    accountId: p.accountId || null,
+    isBot: Boolean(p.isBot),
     alive: p.alive,
     hp: p.hp,
     rematchReady: p.rematchReady,
@@ -455,14 +633,16 @@ function serializeScores(room) {
 function serializeRoomList() {
   const list = [];
   for (const room of rooms.values()) {
+    const humans = humanPlayers(room);
+    if (humans.length === 0) continue;
     const players = activePlayers(room);
-    if (players.length === 0) continue;
-    const host = room.players[room.hostSlot] || players[0];
+    const host = room.players[room.hostSlot] || humans[0];
     list.push({
       code: room.code,
       hostName: host ? host.name : 'HOST',
       mapId: room.mapId || 'arena',
       playerCount: players.length,
+      botCount: players.length - humans.length,
       maxPlayers: MAX_PLAYERS,
       locked: Boolean(room.password),
       phase: room.phase,
@@ -486,6 +666,7 @@ function broadcastRoomUpdate(room) {
     code: room.code,
     hostSlot: room.hostSlot,
     mapId: room.mapId || 'arena',
+    botDifficulty: room.botDifficulty || 'medium',
     locked: Boolean(room.password),
     maxPlayers: MAX_PLAYERS,
     targetRounds: ONLINE_TARGET_ROUNDS,
@@ -494,6 +675,100 @@ function broadcastRoomUpdate(room) {
     phase: room.phase,
     players: serializePlayers(room),
   });
+}
+
+function createRoomRecord(mapId, password = '') {
+  const code = generateCode();
+  const room = {
+    code,
+    mapId: cleanMapId(mapId),
+    botDifficulty: 'medium',
+    password,
+    hostSlot: 0,
+    teamScores: [0, 0],
+    players: new Array(MAX_PLAYERS).fill(null),
+    invitedAccountIds: new Set(),
+    round: 1,
+    phase: 'waiting',
+    countdownTimer: null,
+    nextRoundTimer: null,
+  };
+  rooms.set(code, room);
+  return room;
+}
+
+function pickBotCallsign(room) {
+  const used = new Set(activePlayers(room).map((p) => p.name));
+  for (const cs of BOT_CALLSIGNS) {
+    const candidate = `BOT ${cs}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  for (let i = 1; i <= 20; i++) {
+    const candidate = `BOT ${i}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return 'BOT';
+}
+
+function addBotToTeam(room, team) {
+  if (team !== 0 && team !== 1) return { ok: false, error: "Noto'g'ri jamoa" };
+  if (teamCount(room, team) >= MAX_PER_TEAM) {
+    return { ok: false, error: `Bu jamoa to'lgan (${MAX_PER_TEAM}/${MAX_PER_TEAM})!` };
+  }
+  const slot = room.players.findIndex((p) => p === null);
+  if (slot === -1) {
+    return { ok: false, error: `Xona to'lgan (${MAX_PLAYERS}/${MAX_PLAYERS})!` };
+  }
+  const spawnAlive = room.phase !== 'round_end';
+  const diff = room.botDifficulty || 'medium';
+  room.players[slot] = {
+    ws: null,
+    isBot: true,
+    slot,
+    team,
+    name: pickBotCallsign(room),
+    accountId: null,
+    level: botLevelForDiff(diff),
+    provider: 'bot',
+    hp: spawnAlive ? MAX_HP : 0,
+    alive: spawnAlive,
+    score: 0,
+    deaths: 0,
+    headshots: 0,
+    rematchReady: true,
+  };
+  return { ok: true, slot };
+}
+
+function removeBotFromTeam(room, team) {
+  if (team !== 0 && team !== 1) return { ok: false, error: "Noto'g'ri jamoa" };
+  let botSlot = -1;
+  for (let i = MAX_PLAYERS - 1; i >= 0; i--) {
+    const p = room.players[i];
+    if (p && p.isBot && p.team === team) {
+      botSlot = i;
+      break;
+    }
+  }
+  if (botSlot === -1) {
+    return { ok: false, error: "Bu jamoada bot yo'q" };
+  }
+  room.players[botSlot] = null;
+
+  const c0 = teamCount(room, 0);
+  const c1 = teamCount(room, 1);
+  if ((c0 === 0 || c1 === 0) && room.phase !== 'waiting') {
+    clearTimers(room);
+    room.phase = 'waiting';
+    broadcast(room, {
+      type: 'opponent_left',
+      message: "Jamoada o'yinchi qolmadi. Bot yoki o'yinchi qo'shib qayta boshlang.",
+    });
+  } else if (room.phase === 'playing') {
+    const fallback = activePlayers(room)[0];
+    checkRoundEnd(room, fallback ? fallback.slot : room.hostSlot, botSlot, 'LEFT', false);
+  }
+  return { ok: true, slot: botSlot };
 }
 
 function clearTimers(room) {
@@ -515,7 +790,7 @@ function startRound(room) {
     if (p) {
       p.hp = MAX_HP;
       p.alive = true;
-      p.rematchReady = false;
+      p.rematchReady = Boolean(p.isBot);
       aliveSlots.push(p.slot);
     }
   }
@@ -530,6 +805,7 @@ function startRound(room) {
     players: serializePlayers(room),
     countdownMs: 2600,
     mapId: room.mapId || 'arena',
+    botDifficulty: room.botDifficulty || 'medium',
   });
   broadcastRoomList();
 
@@ -639,18 +915,18 @@ function removeFromRoom(ws) {
 
   const slot = ws.slot;
   room.players[slot] = null;
-  const remaining = activePlayers(room);
+  const remainingHumans = humanPlayers(room);
 
-  if (remaining.length === 0) {
+  if (remainingHumans.length === 0) {
     clearTimers(room);
     rooms.delete(code);
     broadcastRoomList();
     return;
   }
 
-  // Transfer host to lowest active slot if host left
+  // Always transfer host to a remaining HUMAN player (never to a bot!)
   if (room.hostSlot === slot) {
-    room.hostSlot = remaining[0].slot;
+    room.hostSlot = remainingHumans[0].slot;
   }
 
   const c0 = teamCount(room, 0);
@@ -663,7 +939,7 @@ function removeFromRoom(ws) {
       message: "Raqib jamoa chiqib ketdi. Yangi o'yinchilar kutilmoqda...",
     });
   } else if (room.phase === 'playing') {
-    checkRoundEnd(room, remaining[0].slot, slot, 'LEFT', false);
+    checkRoundEnd(room, remainingHumans[0].slot, slot, 'LEFT', false);
   }
 
   broadcastRoomUpdate(room);
@@ -671,14 +947,27 @@ function removeFromRoom(ws) {
 }
 
 function joinRoom(ws, room, name) {
-  const c0 = teamCount(room, 0);
-  const c1 = teamCount(room, 1);
-  const slot = room.players.findIndex((p) => p === null);
+  let c0 = teamCount(room, 0);
+  let c1 = teamCount(room, 1);
+  let slot = room.players.findIndex((p) => p === null);
+
+  // If room is full of bots, automatically free 1 bot slot so a human player/friend can join!
   if (slot === -1 || (c0 >= MAX_PER_TEAM && c1 >= MAX_PER_TEAM)) {
-    send(ws, { type: 'error', message: `Bu xona to'lgan! (3v3)` });
-    return false;
+    const bots = activePlayers(room).filter((p) => p.isBot);
+    if (bots.length === 0) {
+      send(ws, { type: 'error', message: `Bu xona to'lgan! (3v3)` });
+      return false;
+    }
+    const dropBot = bots[bots.length - 1];
+    room.players[dropBot.slot] = null;
+    slot = dropBot.slot;
+    c0 = teamCount(room, 0);
+    c1 = teamCount(room, 1);
   }
-  const team = c0 <= c1 ? 0 : 1;
+
+  let team = c0 <= c1 ? 0 : 1;
+  if (team === 0 && c0 >= MAX_PER_TEAM) team = 1;
+  if (team === 1 && c1 >= MAX_PER_TEAM) team = 0;
 
   const cleanName = String(name || ws.accountName || `O'YINCHI ${slot + 1}`)
     .trim()
@@ -689,6 +978,7 @@ function joinRoom(ws, room, name) {
   ws.slot = slot;
   room.players[slot] = {
     ws,
+    isBot: false,
     slot,
     team,
     name: cleanName,
@@ -710,6 +1000,7 @@ function joinRoom(ws, room, name) {
     hostSlot: room.hostSlot,
     name: cleanName,
     mapId: room.mapId || 'arena',
+    botDifficulty: room.botDifficulty || 'medium',
     locked: Boolean(room.password),
     maxPlayers: MAX_PLAYERS,
     targetRounds: ONLINE_TARGET_ROUNDS,
@@ -741,6 +1032,7 @@ wss.on('connection', (ws) => {
       .getByToken(clean)
       .then((record) => {
         if (!record) {
+          unregisterAccountSocket(ws);
           ws.accountId = null;
           ws.accountName = null;
           ws.accountLevel = 1;
@@ -748,6 +1040,7 @@ wss.on('connection', (ws) => {
           return null;
         }
         const acc = serializeAccount(record);
+        registerAccountSocket(ws, acc.id);
         ws.accountId = acc.id;
         ws.accountName = acc.name;
         ws.accountLevel = acc.level;
@@ -808,20 +1101,7 @@ wss.on('connection', (ws) => {
       void Promise.resolve(ready).then(() => {
         if (ws.readyState !== 1) return;
         removeFromRoom(ws);
-        const code = generateCode();
-        const room = {
-          code,
-          mapId: cleanMapId(msg.mapId),
-          password: pw,
-          hostSlot: 0,
-          teamScores: [0, 0],
-          players: new Array(MAX_PLAYERS).fill(null),
-          round: 1,
-          phase: 'waiting',
-          countdownTimer: null,
-          nextRoundTimer: null,
-        };
-        rooms.set(code, room);
+        const room = createRoomRecord(msg.mapId, pw);
         joinRoom(ws, room, msg.name);
       });
       return;
@@ -837,11 +1117,13 @@ wss.on('connection', (ws) => {
           send(ws, { type: 'error', message: `Xona topilmadi: ${code}` });
           return;
         }
-        if (activePlayers(room).length >= MAX_PLAYERS) {
+        const humanCount = humanPlayers(room).length;
+        if (humanCount >= MAX_PLAYERS) {
           send(ws, { type: 'error', message: `Bu xona to'lgan! (${MAX_PLAYERS}/${MAX_PLAYERS})` });
           return;
         }
-        if (room.password) {
+        const isInvited = Boolean(ws.accountId && room.invitedAccountIds?.has(ws.accountId));
+        if (room.password && !isInvited) {
           const entered = cleanPassword(msg.password);
           if (entered !== room.password) {
             send(ws, {
@@ -866,30 +1148,89 @@ wss.on('connection', (ws) => {
         removeFromRoom(ws);
         let openRoom = null;
         for (const r of rooms.values()) {
-          const count = activePlayers(r).length;
+          const count = humanPlayers(r).length;
           if (!r.password && count < MAX_PLAYERS && r.phase === 'waiting') {
             openRoom = r;
             break;
           }
         }
         if (!openRoom) {
-          const code = generateCode();
-          openRoom = {
-            code,
-            mapId: cleanMapId(msg.mapId),
-            password: '',
-            hostSlot: 0,
-            teamScores: [0, 0],
-            players: new Array(MAX_PLAYERS).fill(null),
-            round: 1,
-            phase: 'waiting',
-            countdownTimer: null,
-            nextRoundTimer: null,
-          };
-          rooms.set(code, openRoom);
+          openRoom = createRoomRecord(msg.mapId, '');
         }
         joinRoom(ws, openRoom, msg.name);
       });
+      return;
+    }
+
+    if (msg.type === 'invite_friend') {
+      const targetAccountId = typeof msg.targetAccountId === 'string' ? msg.targetAccountId.trim() : '';
+      const ready = typeof msg.token === 'string' && msg.token ? authenticateSocket(msg.token) : ws.authPromise;
+      void Promise.resolve(ready).then(async () => {
+        if (ws.readyState !== 1) return;
+        if (!ws.accountId) {
+          send(ws, { type: 'error', message: 'Avval akkauntga kiring!' });
+          return;
+        }
+        if (!targetAccountId || targetAccountId === ws.accountId) {
+          send(ws, { type: 'error', message: "Do'st topilmadi!" });
+          return;
+        }
+        const friendsOk = await accountStore.areFriends(ws.accountId, targetAccountId);
+        if (!friendsOk) {
+          send(ws, { type: 'error', message: "Avval bu o'yinchi bilan do'stlashing!" });
+          return;
+        }
+        const presence = getAccountPresence(targetAccountId);
+        if (!presence.online) {
+          send(ws, { type: 'error', message: "Bu do'stingiz hozir oflayn." });
+          return;
+        }
+
+        let room = ws.roomCode ? rooms.get(ws.roomCode) : null;
+        if (!room) {
+          room = createRoomRecord(msg.mapId, '');
+          joinRoom(ws, room, ws.accountName || msg.name);
+        }
+        if (humanPlayers(room).length >= MAX_PLAYERS) {
+          send(ws, { type: 'error', message: "Xona to'lgan (6/6)!" });
+          return;
+        }
+
+        room.invitedAccountIds.add(targetAccountId);
+        const delivered = sendToAccount(targetAccountId, {
+          type: 'lobby_invite',
+          roomCode: room.code,
+          mapId: room.mapId || 'arena',
+          hostName: ws.accountName || 'DOST',
+          hostAccountId: ws.accountId,
+          hostLevel: ws.accountLevel || 1,
+          locked: Boolean(room.password),
+          playerCount: activePlayers(room).length,
+          maxPlayers: MAX_PLAYERS,
+        });
+        if (!delivered) {
+          send(ws, { type: 'error', message: "Do'stingizga chaqiruv yetib bormadi." });
+          return;
+        }
+        send(ws, {
+          type: 'invite_sent',
+          targetAccountId,
+          roomCode: room.code,
+        });
+      });
+      return;
+    }
+
+    if (msg.type === 'decline_invite') {
+      const hostAccountId = typeof msg.hostAccountId === 'string' ? msg.hostAccountId.trim() : '';
+      const roomCode = typeof msg.roomCode === 'string' ? msg.roomCode.trim().toUpperCase() : '';
+      if (hostAccountId) {
+        sendToAccount(hostAccountId, {
+          type: 'invite_declined',
+          fromName: ws.accountName || "Do'stingiz",
+          roomCode,
+        });
+      }
       return;
     }
 
@@ -925,6 +1266,136 @@ wss.on('connection', (ws) => {
       }
       me.team = targetTeam;
       broadcastRoomUpdate(room);
+      return;
+    }
+
+    // Host can add/remove bots on BOTH teams (0..MAX_PER_TEAM) in lobby OR mid-match!
+    if (msg.type === 'add_bot') {
+      if (slot !== room.hostSlot) return;
+      const team = msg.team === 1 ? 1 : 0;
+      const res = addBotToTeam(room, team);
+      if (!res.ok) {
+        send(ws, { type: 'error', message: res.error });
+        return;
+      }
+      broadcastRoomUpdate(room);
+      broadcastRoomList();
+      return;
+    }
+
+    if (msg.type === 'remove_bot') {
+      if (slot !== room.hostSlot) return;
+      const team = msg.team === 1 ? 1 : 0;
+      const res = removeBotFromTeam(room, team);
+      if (!res.ok) {
+        send(ws, { type: 'error', message: res.error });
+        return;
+      }
+      broadcastRoomUpdate(room);
+      broadcastRoomList();
+      return;
+    }
+
+    if (msg.type === 'set_bot_difficulty') {
+      if (slot !== room.hostSlot) return;
+      const diff = cleanBotDiff(msg.difficulty);
+      room.botDifficulty = diff;
+      const lvl = botLevelForDiff(diff);
+      for (const p of room.players) {
+        if (p && p.isBot) p.level = lvl;
+      }
+      broadcastRoomUpdate(room);
+      return;
+    }
+
+    if (msg.type === 'bot_state') {
+      if (slot !== room.hostSlot || room.phase !== 'playing') return;
+      if (Number.isInteger(msg.round) && msg.round !== room.round) return;
+      const botSlot = Number.isInteger(msg.slot) ? msg.slot : -1;
+      const bot = room.players[botSlot];
+      if (!bot || !bot.isBot || !bot.alive) return;
+      broadcast(room, {
+        type: 'opp_state',
+        slot: botSlot,
+        round: room.round,
+        x: msg.x,
+        y: msg.y,
+        z: msg.z,
+        yaw: msg.yaw,
+        pitch: msg.pitch,
+        weapon: msg.weapon || 'rifle',
+        crouch: Boolean(msg.crouch),
+        grounded: Boolean(msg.grounded),
+      }, room.hostSlot);
+      return;
+    }
+
+    if (msg.type === 'bot_shot') {
+      if (slot !== room.hostSlot || room.phase !== 'playing') return;
+      const botSlot = Number.isInteger(msg.slot) ? msg.slot : -1;
+      const bot = room.players[botSlot];
+      if (!bot || !bot.isBot || !bot.alive) return;
+      broadcast(room, {
+        type: 'opp_shot',
+        slot: botSlot,
+        from: msg.from,
+        to: msg.to,
+        color: msg.color,
+        thickness: msg.thickness,
+        life: msg.life,
+        weapon: msg.weapon || 'rifle',
+      }, room.hostSlot);
+      return;
+    }
+
+    if (msg.type === 'bot_hit' && room.phase === 'playing') {
+      if (slot !== room.hostSlot) return;
+      const botSlot = Number.isInteger(msg.attackerSlot) ? msg.attackerSlot : -1;
+      const targetSlot = Number.isInteger(msg.targetSlot) ? msg.targetSlot : -1;
+      const attacker = room.players[botSlot];
+      const victim = room.players[targetSlot];
+      if (!attacker || !attacker.isBot || !attacker.alive) return;
+      if (!victim || !victim.alive || victim.hp <= 0 || victim.team === attacker.team) return;
+
+      const dmg = Math.max(0, Math.min(60, Math.round(Number(msg.damage) || 0)));
+      if (dmg <= 0) return;
+
+      victim.hp = Math.max(0, victim.hp - dmg);
+      if (msg.headshot) {
+        attacker.headshots = (attacker.headshots || 0) + 1;
+      }
+      const killed = victim.hp <= 0;
+      if (killed) {
+        attacker.score += 1;
+        victim.deaths = (victim.deaths || 0) + 1;
+      }
+
+      if (victim.ws) {
+        send(victim.ws, {
+          type: 'you_hit',
+          damage: dmg,
+          hp: victim.hp,
+          headshot: Boolean(msg.headshot),
+          weapon: msg.weapon || 'RIFLE',
+          fromSlot: botSlot,
+          fromPos: msg.fromPos,
+        });
+      }
+
+      broadcast(room, { type: 'opp_hp', slot: targetSlot, hp: victim.hp });
+
+      if (killed) {
+        victim.alive = false;
+        broadcast(room, {
+          type: 'player_killed',
+          killerSlot: botSlot,
+          victimSlot: targetSlot,
+          weapon: msg.weapon || 'RIFLE',
+          headshot: Boolean(msg.headshot),
+          players: serializePlayers(room),
+        });
+        checkRoundEnd(room, botSlot, targetSlot, msg.weapon || 'RIFLE', msg.headshot);
+      }
       return;
     }
 
@@ -1105,6 +1576,7 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
+    unregisterAccountSocket(ws);
     removeFromRoom(ws);
   });
 });

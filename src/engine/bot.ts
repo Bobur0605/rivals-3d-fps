@@ -278,6 +278,14 @@ export class RivalBot {
     return this.crouchAmount * 0.4 + this.slideAmount * 0.52;
   }
 
+  public isCrouchingOrSliding(): boolean {
+    return this.crouchAmount > 0.35 || this.slideAmount > 0.35;
+  }
+
+  public isGroundedState(): boolean {
+    return this.grounded;
+  }
+
   public getHeadCenter(): THREE.Vector3 {
     return new THREE.Vector3(this.position.x, this.position.y + 2.04 - this.getPostureDrop(), this.position.z);
   }
