@@ -389,7 +389,7 @@ export class RivalsGame {
   private readonly remoteAlertTimers = new Map<number, number>();
   private readonly remoteLabels = new Map<
     number,
-    { root: HTMLElement; nameEl: Element; fillEl: HTMLElement; lastName: string; lastHp: number }
+    { root: HTMLElement; nameEl: Element; fillEl: HTMLElement; lastName: string; lastHp: number; lastIsAlly: boolean | null }
   >();
   private roomPlayers: RoomPlayerInfo[] = [];
   private roomList: RoomSummary[] = [];
@@ -3025,6 +3025,7 @@ export class RivalsGame {
     this.refs.trainingCard.classList.add('hidden');
     this.refs.diffLabel.textContent = 'ONLINE';
     this.refs.overlayTag.textContent = 'ONLINE 3V3 • 10 GACHA';
+    this.bot.alive = false;
     this.bot.group.visible = false;
     this.trainingRange.setVisible(false);
     this.weapons.infiniteAmmo = false;
@@ -3469,6 +3470,7 @@ export class RivalsGame {
         rp.markDead();
       } else if (p.alive) {
         rp.alive = true;
+        rp.group.visible = this.gameMode === 'online' && this.respawnHideTimer <= 0;
       }
       // No friendly fire: only register enemy players/bots as weapon targets
       if (!isMate) enemyTargets.push(rp);
@@ -4422,8 +4424,14 @@ export class RivalsGame {
       return;
     }
 
+    if (msg.type === 'room_closed') {
+      this.handleRoomClosed(msg.message || "Xona yaratuvchisi chiqib ketdi — xona yopildi.");
+      return;
+    }
+
     if (msg.type === 'opponent_left') {
       this.onlineMatchActive = false;
+      this.onlineSpectating = false;
       this.onlineRoomPhase = 'waiting';
       this.phase = 'menu';
       this.exitPlaySession();
@@ -4432,6 +4440,70 @@ export class RivalsGame {
       this.updateMapSelectorVisibility();
       this.syncLobbyVisualMode();
     }
+  }
+
+  private handleRoomClosed(message: string): void {
+    this.net.roomCode = null;
+    this.net.managerSlots = [];
+    this.onlineMatchActive = false;
+    this.onlineSpectating = false;
+    this.onlineRoomPhase = 'waiting';
+    this.teamScores = [0, 0];
+    this.roomPlayers = [];
+    this.roomChatHistory = [];
+    this.clearRemotePlayers();
+
+    // Release pointer lock / touch session cleanly without re-sending leave_room
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock();
+    }
+    this.unlockGameKeyboard();
+    this.hideRelockPrompt();
+    this.hideBanner();
+    this.closeHudChat();
+    this.tabBoardHeld = false;
+    this.tabBoardToggled = false;
+    this.syncTabScoreboardVisibility();
+    this.stopSpectating();
+    this.clearRespawnCurtain();
+    this.player.clearInputs();
+    this.weapons.clearInput();
+    this.weapons.clearGrenades();
+    this.weapons.setViewVisible(false);
+    this.effects.clear();
+    this.refs.damageLayer.innerHTML = '';
+    this.refs.killFeed.innerHTML = '';
+    this.refs.hudChatFeed.innerHTML = '';
+    this.lastMatchReward = null;
+    this.refs.matchRewardCard.classList.add('hidden');
+    this.refs.statsRow.classList.add('hidden');
+    this.refs.botLabel.classList.add('hidden');
+    this.refs.restartBtn.classList.add('hidden');
+    this.refs.lobbyBtn.classList.add('hidden');
+    this.refs.playBtn.classList.add('hidden');
+    this.refs.scopeOverlay.classList.add('hidden');
+    this.refs.pauseBtn.classList.add('hidden');
+    this.touch.setVisible(false);
+    document.body.classList.remove('touch-active');
+
+    this.refs.onlineBox.classList.remove('in-room');
+    this.refs.mpRoomPill.classList.add('hidden');
+    this.refs.mpBotPanel.classList.add('hidden');
+    this.refs.mpStartBtn.classList.add('hidden');
+    this.refs.mpStatus.textContent = message;
+
+    this.isLocked = false;
+    this.phase = 'menu';
+    this.refs.hud.classList.add('hidden');
+    this.refs.worldUi.classList.add('hidden');
+    this.refs.overlay.classList.remove('hidden');
+    this.syncHudChatVisibility();
+    this.syncPresenceActivity();
+    this.updateMapSelectorVisibility();
+    this.updateScoreboard();
+    this.switchMenuTab('play');
+    this.showReplyToast('XONA YOPILDI', message, 'muted', 6);
+    void this.refreshRoomList();
   }
 
   private updateRoomLobbyControls(phase: string, _hostSlot: number, players: RoomPlayerInfo[]): void {
@@ -5790,7 +5862,9 @@ export class RivalsGame {
     if (this.phase === 'menu') {
       // PUBG Mobile-style 3D showcase: hero operator + squad lineup standing on glowing pedestal
       this.lobbyStage.updateCameraAndAnim(this.camera, this.elapsed);
-      this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);
+      if (this.gameMode === 'bot') {
+        this.bot.update(dt, this.player.position, this.player.getEyeY(), this.player.velocity, false);
+      }
     } else if (this.isLocked) {
       this.lobbyStage.group.visible = false;
       const isOnline = this.gameMode === 'online' && this.onlineMatchActive;
@@ -5804,7 +5878,7 @@ export class RivalsGame {
           this.audio.playCountdown(false);
           this.showBanner(String(count), `RAUND ${this.roundNumber}`, '');
         }
-        if (!isOnline && this.phaseTimer <= 0) {
+        if (this.gameMode === 'bot' && this.phaseTimer <= 0) {
           this.phase = 'playing';
           this.audio.playCountdown(true);
           this.showBanner('FIGHT!', '', 'win');
@@ -5812,7 +5886,7 @@ export class RivalsGame {
             if (this.phase === 'playing') this.hideBanner();
           }, 550);
         }
-      } else if (this.phase === 'round_end' && !isOnline) {
+      } else if (this.phase === 'round_end' && this.gameMode === 'bot') {
         this.phaseTimer -= dt;
         if (this.phaseTimer <= 0) {
           this.roundNumber += 1;
@@ -5899,7 +5973,7 @@ export class RivalsGame {
           }
         }
         this.trainingRange.update(dt, this.elapsed);
-      } else {
+      } else if (this.gameMode === 'bot') {
         const botShot = this.bot.update(
           dt,
           this.player.position,
@@ -6000,7 +6074,7 @@ export class RivalsGame {
           },
           this.elapsed
         );
-      } else {
+      } else if (this.gameMode === 'bot') {
         this.radar.render(
           {
             playerPos: this.player.position,
@@ -6340,9 +6414,12 @@ export class RivalsGame {
       for (const entry of this.remoteLabels.values()) entry.root.classList.add('hidden');
       return;
     }
-    const isOnline = this.gameMode === 'online' && this.onlineMatchActive;
-    if (isOnline) {
+    if (this.gameMode === 'online') {
       this.refs.botLabel.classList.add('hidden');
+      if (!this.onlineMatchActive) {
+        for (const entry of this.remoteLabels.values()) entry.root.classList.add('hidden');
+        return;
+      }
       for (const [slot, rp] of this.remotePlayers.entries()) {
         let entry = this.remoteLabels.get(slot);
         if (!entry) {
@@ -6357,7 +6434,7 @@ export class RivalsGame {
           track.appendChild(fillEl);
           root.append(nameEl, track);
           this.refs.remoteLabels.appendChild(root);
-          entry = { root, nameEl, fillEl, lastName: '', lastHp: -1 };
+          entry = { root, nameEl, fillEl, lastName: '', lastHp: -1, lastIsAlly: null };
           this.remoteLabels.set(slot, entry);
         }
         if (!rp.alive || (this.onlineSpectating && slot === this.spectateSlot)) {
@@ -6385,17 +6462,24 @@ export class RivalsGame {
         entry.root.classList.toggle('ally', rp.isTeammate);
         entry.root.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
         const hpPct = Math.round(Math.max(0, (rp.hp / rp.maxHp) * 100));
-        if (entry.lastHp !== hpPct) {
+        if (entry.lastHp !== hpPct || entry.lastIsAlly !== rp.isTeammate) {
           entry.lastHp = hpPct;
-          const cols = this.getHpColors(hpPct / 100);
+          entry.lastIsAlly = rp.isTeammate;
           entry.fillEl.style.width = `${hpPct}%`;
-          entry.fillEl.style.background = cols.bar;
+          entry.fillEl.style.background = rp.isTeammate
+            ? 'linear-gradient(90deg, #0284c7, #38bdf8)'
+            : 'linear-gradient(90deg, #b91c1c, #ef4444, #ff5252)';
         }
       }
       return;
     }
 
-    // Bot mode (single label)
+    if (this.gameMode !== 'bot') {
+      this.refs.botLabel.classList.add('hidden');
+      return;
+    }
+
+    // Bot mode (single label — enemy health bar ALWAYS red!)
     const alive = this.bot.alive;
     const hp = this.bot.hp;
     const maxHp = this.bot.maxHp;
@@ -6430,9 +6514,8 @@ export class RivalsGame {
     const hpPct = Math.round(Math.max(0, (hp / maxHp) * 100));
     if (this.lastBotHpPct !== hpPct) {
       this.lastBotHpPct = hpPct;
-      const cols = this.getHpColors(hpPct / 100);
       this.refs.botHpFill.style.width = `${hpPct}%`;
-      this.refs.botHpFill.style.background = cols.bar;
+      this.refs.botHpFill.style.background = 'linear-gradient(90deg, #b91c1c, #ef4444, #ff5252)';
     }
   }
 

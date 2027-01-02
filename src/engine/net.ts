@@ -166,6 +166,7 @@ export type ServerMsg =
     }
   | { type: 'opp_hp'; slot: number; hp: number }
   | { type: 'opponent_left'; message: string }
+  | { type: 'room_closed'; message: string }
   | { type: 'auth_ok'; account: PlayerAccount }
   | { type: 'auth_error' }
   | { type: 'match_reward'; reward: MatchReward; account: PlayerAccount }
@@ -289,6 +290,9 @@ export class NetClient {
         } else if (msg.type === 'room_update') {
           this.hostSlot = msg.hostSlot;
           this.managerSlots = Array.isArray(msg.managerSlots) ? msg.managerSlots : [msg.hostSlot];
+        } else if (msg.type === 'room_closed') {
+          this.roomCode = null;
+          this.managerSlots = [];
         }
         this.onMessage?.(msg);
       };

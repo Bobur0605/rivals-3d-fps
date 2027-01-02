@@ -1083,23 +1083,35 @@ function removeFromRoom(ws) {
   const code = ws.roomCode;
   if (!code) return;
   const room = rooms.get(code);
+  const slot = ws.slot;
   ws.roomCode = null;
+  ws.slot = -1;
   if (!room) return;
 
-  const slot = ws.slot;
-  room.players[slot] = null;
+  const leavingWasHost = slot === room.hostSlot;
+  if (slot >= 0 && slot < MAX_PLAYERS) {
+    room.players[slot] = null;
+  }
   const remainingHumans = humanPlayers(room);
 
-  if (remainingHumans.length === 0) {
+  // If the room creator/host leaves OR no humans remain, close the room immediately
+  // and cleanly return every remaining player to the lobby (zero orphan rooms/bots)!
+  if (leavingWasHost || remainingHumans.length === 0) {
     clearTimers(room);
+    for (const p of remainingHumans) {
+      if (p.ws) {
+        p.ws.roomCode = null;
+        p.ws.slot = -1;
+        send(p.ws, {
+          type: 'room_closed',
+          message: "Xona yaratuvchisi chiqib ketdi — xona yopildi.",
+        });
+      }
+    }
+    room.players.fill(null);
     rooms.delete(code);
     broadcastRoomList();
     return;
-  }
-
-  // Always transfer host to a remaining HUMAN player (never to a bot!)
-  if (room.hostSlot === slot) {
-    room.hostSlot = remainingHumans[0].slot;
   }
 
   const c0 = teamCount(room, 0);
